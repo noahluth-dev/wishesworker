@@ -31,10 +31,10 @@ export interface Campaign {
   image_content_type: string | null;
   theme_image_key: string | null;
   theme_image_content_type: string | null;
-  gift_image_key: string | null;             
-  gift_image_content_type: string | null;   
-  scene_image_key: string | null;             
-  scene_image_content_type: string | null;    
+  gift_image_key: string | null;
+  gift_image_content_type: string | null;
+  scene_image_key: string | null;
+  scene_image_content_type: string | null;
   event_title: string | null;
   event_description: string | null;
   event_date: string | null;
@@ -296,9 +296,9 @@ export function sceneImageUrl(env: Env, request: Request, campaign: Campaign): s
 
 // wishcraft-worker/src/lib.ts
 export const PLANS = {
-  free:     { maxCampaigns: 1,        maxRecipientsPerCampaign: 20,    watermark: true,  label: "Trial" },
-  starter:  { maxCampaigns: 5,        maxRecipientsPerCampaign: 100,    watermark: true,  label: "Starter" },
-  pro:      { maxCampaigns: 25,       maxRecipientsPerCampaign: 200,   watermark: false, label: "Pro" },
+  free: { maxCampaigns: 1, maxRecipientsPerCampaign: 20, watermark: true, label: "Trial" },
+  starter: { maxCampaigns: 5, maxRecipientsPerCampaign: 100, watermark: true, label: "Starter" },
+  pro: { maxCampaigns: 25, maxRecipientsPerCampaign: 200, watermark: false, label: "Pro" },
   business: { maxCampaigns: 1_000_000, maxRecipientsPerCampaign: 1_000_000, watermark: false, label: "Business" },
 } as const;
 
@@ -309,4 +309,11 @@ export async function getTenantPlan(db: D1Database, tenantId: string) {
   const planId = (row?.plan ?? "free") as PlanId;
   const plan = PLANS[planId] ?? PLANS.free;
   return { planId, plan };
+}
+
+export type PLAN = {
+  maxCampaigns: number;
+  maxRecipientsPerCampaign: number;
+  watermark: boolean;
+  label: string;
 }

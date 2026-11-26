@@ -12,6 +12,7 @@ import {
   giftImageUrl,
   sceneImageUrl,
   getTenantPlan,
+  PLAN,
 } from "./lib";
 
 async function bodyJson<T = Record<string, unknown>>(request: Request): Promise<T> {
@@ -31,12 +32,16 @@ interface TokenLookup {
 }
 
 async function resolveToken(env: Env, token: string): Promise<TokenLookup> {
+  console.log("[resolveToken] token =", token);
+  console.log("[resolveToken] env.DB =", env.DB ? "present" : "MISSING");
   // 1) Try recipient token (invitation)
   const rec = await dbFirst<Recipient>(
     env.DB,
     "SELECT * FROM recipients WHERE token = ?",
     token,
   );
+
+  console.log("[resolveToken] recipient =", rec);
   if (rec) {
     const campaign = await dbFirst<Campaign>(
       env.DB,
@@ -56,6 +61,8 @@ async function resolveToken(env: Env, token: string): Promise<TokenLookup> {
     "SELECT * FROM campaigns WHERE shared_token = ?",
     token,
   );
+
+  console.log("[resolveToken] shared =", shared);
   if (shared) {
     if (shared.status !== "published")
       throw new HttpError(404, "This wish is not available.");
@@ -73,15 +80,16 @@ async function resolveToken(env: Env, token: string): Promise<TokenLookup> {
   throw new HttpError(404, "This link is not valid.");
 }
 
-async function shapeExperience(
+function shapeExperience(
   env: Env,
   request: Request,
   lookup: TokenLookup,
   token: string,
+  plan: PLAN
 ) {
   const { campaign, recipient, isPreview } = lookup;
   const isInvitation = campaign.type === "invitation";
-  const { plan } = await getTenantPlan(env.DB, campaign.tenant_id);
+
   return {
     campaignId: campaign.id,
     type: campaign.type,
@@ -90,40 +98,55 @@ async function shapeExperience(
     revealMessage: campaign.reveal_message,
     imageUrl: imageUrl(env, request, campaign),
     themeImageUrl: themeImageUrl(env, request, campaign),
-    giftImageUrl: giftImageUrl(env, request, campaign),   
-    sceneImageUrl: sceneImageUrl(env, request, campaign), 
+    giftImageUrl: giftImageUrl(env, request, campaign),
+    sceneImageUrl: sceneImageUrl(env, request, campaign),
     recipientName: recipient?.name ?? null,
+
     event:
       isInvitation && campaign.event_title
         ? {
-          title: campaign.event_title,
-          description: campaign.event_description,
-          date: campaign.event_date,
-          time: campaign.event_time,
-          location: campaign.event_location,
-        }
+            title: campaign.event_title,
+            description: campaign.event_description,
+            date: campaign.event_date,
+            time: campaign.event_time,
+            location: campaign.event_location,
+          }
         : null,
+
     rsvpEnabled: isInvitation && campaign.rsvp_enabled === 1,
+
     rsvpState:
       recipient && recipient.rsvped_at
         ? {
-          submitted: true,
-          status: recipient.rsvp_status,
-          guestCount: recipient.rsvp_guest_count,
-          message: recipient.rsvp_message,
-        }
+            submitted: true,
+            status: recipient.rsvp_status,
+            guestCount: recipient.rsvp_guest_count,
+            message: recipient.rsvp_message,
+          }
         : { submitted: false },
+
     token,
     watermark: plan.watermark,
   };
 }
 
 // POST /api/public/experience { token }
-export async function postExperience(request: Request, env: Env): Promise<Response> {
+export async function postExperience(
+  request: Request,
+  env: Env
+): Promise<Response> {
   const { token } = await bodyJson<{ token?: string }>(request);
+
   if (!token) throw new HttpError(400, "Missing token");
+
   const lookup = await resolveToken(env, token);
-  return json(shapeExperience(env, request, lookup, token));
+
+  const { plan } = await getTenantPlan(
+    env.DB,
+    lookup.campaign.tenant_id
+  );
+
+  return json(shapeExperience(env, request, lookup, token, plan));
 }
 
 // POST /api/public/mark-opened { token }
