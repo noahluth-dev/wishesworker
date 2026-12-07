@@ -154,6 +154,8 @@ export async function postMarkOpened(request: Request, env: Env): Promise<Respon
   const { token } = await bodyJson<{ token?: string }>(request);
   if (!token) throw new HttpError(400, "Missing token");
   const { campaign, recipient } = await resolveToken(env, token);
+  // Shared wishes are static and intentionally do not collect viewer activity.
+  if (campaign.type === "wish") return json({ ok: true, tracked: false });
   const ts = now();
 
   if (recipient) {
@@ -199,6 +201,8 @@ export async function postMarkScratched(request: Request, env: Env): Promise<Res
   const { token } = await bodyJson<{ token?: string }>(request);
   if (!token) throw new HttpError(400, "Missing token");
   const { campaign, recipient } = await resolveToken(env, token);
+  // Shared wishes are static and intentionally do not collect viewer activity.
+  if (campaign.type === "wish") return json({ ok: true, tracked: false });
   const ts = now();
 
   if (recipient) {
