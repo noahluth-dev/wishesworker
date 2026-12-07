@@ -415,6 +415,7 @@ export async function uploadCampaignImage(
     campaignId,
   );
   const updated = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
+  if (updated?.type === "wish" && updated.status === "published") await publishStaticWish(env, updated);
   return json({ campaign: updated, imageUrl: imageUrl(env, request, updated!) });
 }
 
@@ -699,6 +700,7 @@ export async function uploadThemeImage(
     campaignId,
   );
   const updated = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
+  if (updated?.type === "wish" && updated.status === "published") await publishStaticWish(env, updated);
   return json({
     campaign: updated,
     themeImageUrl: themeImageUrl(env, request, updated!),
@@ -747,6 +749,7 @@ export async function uploadGiftImage(
     campaignId,
   );
   const updated = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
+  if (updated?.type === "wish" && updated.status === "published") await publishStaticWish(env, updated);
   return json({
     campaign: updated,
     giftImageUrl: giftImageUrl(env, request, updated!),
@@ -795,6 +798,7 @@ export async function uploadSceneImage(
     campaignId,
   );
   const updated = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
+  if (updated?.type === "wish" && updated.status === "published") await publishStaticWish(env, updated);
   return json({
     campaign: updated,
     sceneImageUrl: sceneImageUrl(env, request, updated!),
