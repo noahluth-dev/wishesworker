@@ -278,7 +278,7 @@ export async function updateCampaign(
   return json({
     campaign: updated, imageUrl: imageUrl(env, request, updated!), themeImageUrl: themeImageUrl(env, request, updated!), giftImageUrl: giftImageUrl(env, request, updated!),
     sceneImageUrl: sceneImageUrl(env, request, updated!),
-    publicUrl: updated?.type === "wish" && updated.shared_token ? staticWishUrl(env, updated.shared_token) : null,
+    publicUrl: updated?.type === "wish" && updated.status === "published" && updated.shared_token && env.R2_PUBLIC_URL && env.APP_BUNDLE_URL ? staticWishUrl(env, updated.shared_token) : null,
   });
 }
 
