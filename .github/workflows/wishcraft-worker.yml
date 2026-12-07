@@ -67,4 +67,4 @@ jobs:
           fi
           npx wrangler deploy \
             --var "R2_PUBLIC_URL:$R2_PUBLIC_URL" \
-            --var "APP_BUNDLE_URL:$APP_BUNDLE_URL" \\\n            --keep-vars
+            --var "APP_BUNDLE_URL:$APP_BUNDLE_URL" --keep-vars
