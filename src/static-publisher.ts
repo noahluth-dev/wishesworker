@@ -1,4 +1,4 @@
-import type { Campaign, Env, PLAN } from "./lib";
+import type { Campaign, Env } from "./lib";
 import { getTenantPlan } from "./lib";
 
 interface StaticExperienceData {
