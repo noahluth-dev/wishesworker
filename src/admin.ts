@@ -18,6 +18,7 @@ import {
   sceneImageUrl,
   getTenantPlan,
 } from "./lib";
+import { deleteStaticWish, publishStaticWish, staticWishUrl } from "./static-publisher";
 
 async function bodyJson<T = Record<string, unknown>>(request: Request): Promise<T> {
   const text = await request.text();
@@ -116,6 +117,7 @@ export async function listCampaigns(request: Request, env: Env): Promise<Respons
       themeImageUrl: themeImageUrl(env, request, c),
       giftImageUrl: giftImageUrl(env, request, c),
       sceneImageUrl: sceneImageUrl(env, request, c),
+      publicUrl: c.type === "wish" && c.shared_token ? staticWishUrl(env, c.shared_token) : null,
     })),
   });
 }
@@ -207,7 +209,8 @@ export async function getCampaign(
   if (!campaign) throw new HttpError(404, "Campaign not found");
   return json({
     campaign, imageUrl: imageUrl(env, request, campaign), themeImageUrl: themeImageUrl(env, request, campaign), giftImageUrl: giftImageUrl(env, request, campaign),
-    sceneImageUrl: sceneImageUrl(env, request, campaign)
+    sceneImageUrl: sceneImageUrl(env, request, campaign),
+    publicUrl: campaign.type === "wish" && campaign.shared_token ? staticWishUrl(env, campaign.shared_token) : null,
   });
 }
 
@@ -264,10 +267,14 @@ export async function updateCampaign(
     `UPDATE campaigns SET ${fields.join(", ")} WHERE id = ? AND tenant_id = ?`,
     ...params,
   );
-  const campaign = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
+  const updated = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
+  if (updated?.type === "wish" && updated.status === "published") {
+    await publishStaticWish(env, updated);
+  }
   return json({
-    campaign, imageUrl: imageUrl(env, request, campaign!), themeImageUrl: themeImageUrl(env, request, campaign!), giftImageUrl: giftImageUrl(env, request, campaign!),
-    sceneImageUrl: sceneImageUrl(env, request, campaign!)
+    campaign: updated, imageUrl: imageUrl(env, request, updated!), themeImageUrl: themeImageUrl(env, request, updated!), giftImageUrl: giftImageUrl(env, request, updated!),
+    sceneImageUrl: sceneImageUrl(env, request, updated!),
+    publicUrl: updated?.type === "wish" && updated.shared_token ? staticWishUrl(env, updated.shared_token) : null,
   });
 }
 
@@ -297,6 +304,7 @@ export async function deleteCampaign(
   if (existing.scene_image_key) {                                    // NEW
     await env.IMAGES.delete(existing.scene_image_key).catch(() => { }); // NEW
   }
+  if (existing.type === "wish") await deleteStaticWish(env, existing.shared_token).catch(() => { });
   await dbRun(env.DB, "DELETE FROM campaigns WHERE id = ? AND tenant_id = ?", campaignId, tenantId);
   return json({ ok: true });
 }
@@ -329,7 +337,9 @@ export async function publishCampaign(
     campaignId,
   );
   const updated = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
-  return json({ campaign: updated, sharedToken });
+  if (!updated) throw new HttpError(500, "Published campaign could not be loaded.");
+  const publicUrl = updated.type === "wish" ? await publishStaticWish(env, updated) : null;
+  return json({ campaign: updated, sharedToken, publicUrl });
 }
 
 // POST /api/admin/campaigns/:id/unpublish
@@ -339,6 +349,13 @@ export async function unpublishCampaign(
   campaignId: string,
 ): Promise<Response> {
   const { tenantId } = await requireAuth(request, env);
+  const campaign = await dbFirst<Campaign>(
+    env.DB,
+    "SELECT * FROM campaigns WHERE id = ? AND tenant_id = ?",
+    campaignId,
+    tenantId,
+  );
+  if (!campaign) throw new HttpError(404, "Campaign not found");
   await dbRun(
     env.DB,
     "UPDATE campaigns SET status = 'draft', updated_at = ? WHERE id = ? AND tenant_id = ?",
@@ -346,6 +363,7 @@ export async function unpublishCampaign(
     campaignId,
     tenantId,
   );
+  if (campaign.type === "wish") await deleteStaticWish(env, campaign.shared_token);
   return json({ ok: true });
 }
 
