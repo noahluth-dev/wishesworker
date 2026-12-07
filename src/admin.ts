@@ -117,7 +117,7 @@ export async function listCampaigns(request: Request, env: Env): Promise<Respons
       themeImageUrl: themeImageUrl(env, request, c),
       giftImageUrl: giftImageUrl(env, request, c),
       sceneImageUrl: sceneImageUrl(env, request, c),
-      publicUrl: c.type === "wish" && c.shared_token ? staticWishUrl(env, c.shared_token) : null,
+      publicUrl: c.type === "wish" && c.status === "published" && c.shared_token ? staticWishUrl(env, c.shared_token) : null,
     })),
   });
 }
@@ -207,10 +207,14 @@ export async function getCampaign(
     tenantId,
   );
   if (!campaign) throw new HttpError(404, "Campaign not found");
+  // Backfill older published wishes the first time their owner opens the editor.
+  if (campaign.type === "wish" && campaign.status === "published" && env.R2_PUBLIC_URL && env.APP_BUNDLE_URL) {
+    await publishStaticWish(env, campaign);
+  }
   return json({
     campaign, imageUrl: imageUrl(env, request, campaign), themeImageUrl: themeImageUrl(env, request, campaign), giftImageUrl: giftImageUrl(env, request, campaign),
     sceneImageUrl: sceneImageUrl(env, request, campaign),
-    publicUrl: campaign.type === "wish" && campaign.shared_token ? staticWishUrl(env, campaign.shared_token) : null,
+    publicUrl: campaign.type === "wish" && campaign.status === "published" && campaign.shared_token ? staticWishUrl(env, campaign.shared_token) : null,
   });
 }
 
