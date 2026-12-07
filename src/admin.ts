@@ -345,7 +345,23 @@ export async function publishCampaign(
   );
   const updated = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
   if (!updated) throw new HttpError(500, "Published campaign could not be loaded.");
-  const publicUrl = updated.type === "wish" ? await publishStaticWish(env, updated) : null;
+  let publicUrl: string | null = null;
+  if (updated.type === "wish") {
+    try {
+      publicUrl = await publishStaticWish(env, updated);
+    } catch (error) {
+      // Do not leave a campaign marked as published when its public page failed to write.
+      await dbRun(
+        env.DB,
+        "UPDATE campaigns SET status = ?, shared_token = ?, updated_at = ? WHERE id = ?",
+        campaign.status,
+        campaign.shared_token,
+        now(),
+        campaignId,
+      );
+      throw error;
+    }
+  }
   return json({ campaign: updated, sharedToken, publicUrl });
 }
 
