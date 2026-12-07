@@ -324,6 +324,9 @@ export async function publishCampaign(
   );
   if (!campaign) throw new HttpError(404, "Campaign not found");
   if (!campaign.image_key) throw new HttpError(400, "Upload a scratch image before publishing");
+  if (campaign.type === "wish" && (!env.R2_PUBLIC_URL || !env.APP_BUNDLE_URL)) {
+    throw new HttpError(503, "Static publishing is not configured. Set R2_PUBLIC_URL and APP_BUNDLE_URL first.");
+  }
 
   let sharedToken = campaign.shared_token;
   if (campaign.type === "wish" && !sharedToken) {
