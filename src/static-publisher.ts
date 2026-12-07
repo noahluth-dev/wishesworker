@@ -97,7 +97,7 @@ export async function publishStaticWish(env: Env, campaign: Campaign): Promise<s
   await env.IMAGES.put(key, renderHtml(appBundleUrl, data), {
     httpMetadata: {
       contentType: "text/html; charset=utf-8",
-      cacheControl: "public, max-age=60, s-maxage=300",
+      cacheControl: "public, max-age=30, s-maxage=60",
     },
   });
   const url = staticWishUrl(env, campaign.shared_token);
