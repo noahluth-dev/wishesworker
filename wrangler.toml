@@ -16,4 +16,7 @@ bucket_name = "wishcraft-images"
 #   MASTER_SECRET   long random string (your provisioning password)
 # Optional vars:
 # [vars]
-# R2_PUBLIC_URL = "https://pub-xxxx.r2.dev"   # only if you enable public R2 access
+# Public R2 bucket domain. This domain serves static wish pages and uploaded images.
+# R2_PUBLIC_URL = "https://assets.example.com"
+# Shared Wishcraft app bundle directory; it must contain app.js and app.css.
+# APP_BUNDLE_URL = "https://app.example.com"

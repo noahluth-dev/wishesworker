@@ -6,6 +6,7 @@ export interface Env {
   JWT_SECRET: string;
   MASTER_SECRET: string;
   R2_PUBLIC_URL?: string;
+  APP_BUNDLE_URL?: string;
 }
 
 export interface Tenant {

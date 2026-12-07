@@ -18,6 +18,7 @@ import {
   sceneImageUrl,
   getTenantPlan,
 } from "./lib";
+import { deleteStaticWish, publishStaticWish, staticWishUrl } from "./static-publisher";
 
 async function bodyJson<T = Record<string, unknown>>(request: Request): Promise<T> {
   const text = await request.text();
@@ -116,6 +117,7 @@ export async function listCampaigns(request: Request, env: Env): Promise<Respons
       themeImageUrl: themeImageUrl(env, request, c),
       giftImageUrl: giftImageUrl(env, request, c),
       sceneImageUrl: sceneImageUrl(env, request, c),
+      publicUrl: c.type === "wish" && c.status === "published" && c.shared_token && env.R2_PUBLIC_URL && env.APP_BUNDLE_URL ? staticWishUrl(env, c.shared_token) : null,
     })),
   });
 }
@@ -205,9 +207,14 @@ export async function getCampaign(
     tenantId,
   );
   if (!campaign) throw new HttpError(404, "Campaign not found");
+  // Backfill older published wishes the first time their owner opens the editor.
+  if (campaign.type === "wish" && campaign.status === "published" && env.R2_PUBLIC_URL && env.APP_BUNDLE_URL) {
+    await publishStaticWish(env, campaign);
+  }
   return json({
     campaign, imageUrl: imageUrl(env, request, campaign), themeImageUrl: themeImageUrl(env, request, campaign), giftImageUrl: giftImageUrl(env, request, campaign),
-    sceneImageUrl: sceneImageUrl(env, request, campaign)
+    sceneImageUrl: sceneImageUrl(env, request, campaign),
+    publicUrl: campaign.type === "wish" && campaign.status === "published" && campaign.shared_token && env.R2_PUBLIC_URL && env.APP_BUNDLE_URL ? staticWishUrl(env, campaign.shared_token) : null,
   });
 }
 
@@ -264,10 +271,14 @@ export async function updateCampaign(
     `UPDATE campaigns SET ${fields.join(", ")} WHERE id = ? AND tenant_id = ?`,
     ...params,
   );
-  const campaign = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
+  const updated = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
+  if (updated?.type === "wish" && updated.status === "published") {
+    await publishStaticWish(env, updated);
+  }
   return json({
-    campaign, imageUrl: imageUrl(env, request, campaign!), themeImageUrl: themeImageUrl(env, request, campaign!), giftImageUrl: giftImageUrl(env, request, campaign!),
-    sceneImageUrl: sceneImageUrl(env, request, campaign!)
+    campaign: updated, imageUrl: imageUrl(env, request, updated!), themeImageUrl: themeImageUrl(env, request, updated!), giftImageUrl: giftImageUrl(env, request, updated!),
+    sceneImageUrl: sceneImageUrl(env, request, updated!),
+    publicUrl: updated?.type === "wish" && updated.status === "published" && updated.shared_token && env.R2_PUBLIC_URL && env.APP_BUNDLE_URL ? staticWishUrl(env, updated.shared_token) : null,
   });
 }
 
@@ -297,6 +308,7 @@ export async function deleteCampaign(
   if (existing.scene_image_key) {                                    // NEW
     await env.IMAGES.delete(existing.scene_image_key).catch(() => { }); // NEW
   }
+  if (existing.type === "wish") await deleteStaticWish(env, existing.shared_token).catch(() => { });
   await dbRun(env.DB, "DELETE FROM campaigns WHERE id = ? AND tenant_id = ?", campaignId, tenantId);
   return json({ ok: true });
 }
@@ -316,6 +328,9 @@ export async function publishCampaign(
   );
   if (!campaign) throw new HttpError(404, "Campaign not found");
   if (!campaign.image_key) throw new HttpError(400, "Upload a scratch image before publishing");
+  if (campaign.type === "wish" && (!env.R2_PUBLIC_URL || !env.APP_BUNDLE_URL)) {
+    throw new HttpError(503, "Static publishing is not configured. Set R2_PUBLIC_URL and APP_BUNDLE_URL first.");
+  }
 
   let sharedToken = campaign.shared_token;
   if (campaign.type === "wish" && !sharedToken) {
@@ -329,7 +344,25 @@ export async function publishCampaign(
     campaignId,
   );
   const updated = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
-  return json({ campaign: updated, sharedToken });
+  if (!updated) throw new HttpError(500, "Published campaign could not be loaded.");
+  let publicUrl: string | null = null;
+  if (updated.type === "wish") {
+    try {
+      publicUrl = await publishStaticWish(env, updated);
+    } catch (error) {
+      // Do not leave a campaign marked as published when its public page failed to write.
+      await dbRun(
+        env.DB,
+        "UPDATE campaigns SET status = ?, shared_token = ?, updated_at = ? WHERE id = ?",
+        campaign.status,
+        campaign.shared_token,
+        now(),
+        campaignId,
+      );
+      throw error;
+    }
+  }
+  return json({ campaign: updated, sharedToken, publicUrl });
 }
 
 // POST /api/admin/campaigns/:id/unpublish
@@ -339,6 +372,13 @@ export async function unpublishCampaign(
   campaignId: string,
 ): Promise<Response> {
   const { tenantId } = await requireAuth(request, env);
+  const campaign = await dbFirst<Campaign>(
+    env.DB,
+    "SELECT * FROM campaigns WHERE id = ? AND tenant_id = ?",
+    campaignId,
+    tenantId,
+  );
+  if (!campaign) throw new HttpError(404, "Campaign not found");
   await dbRun(
     env.DB,
     "UPDATE campaigns SET status = 'draft', updated_at = ? WHERE id = ? AND tenant_id = ?",
@@ -346,6 +386,7 @@ export async function unpublishCampaign(
     campaignId,
     tenantId,
   );
+  if (campaign.type === "wish") await deleteStaticWish(env, campaign.shared_token);
   return json({ ok: true });
 }
 
@@ -383,7 +424,7 @@ export async function uploadCampaignImage(
   const ts = now();
   const key = `tenants/${tenantId}/campaigns/${campaignId}/${ts}.${ext}`;
   await env.IMAGES.put(key, await file.arrayBuffer(), {
-    httpMetadata: { contentType: file.type },
+    httpMetadata: { contentType: file.type, cacheControl: "public, max-age=31536000, immutable" },
   });
   if (campaign.image_key) {
     await env.IMAGES.delete(campaign.image_key).catch(() => { });
@@ -397,6 +438,7 @@ export async function uploadCampaignImage(
     campaignId,
   );
   const updated = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
+  if (updated?.type === "wish" && updated.status === "published") await publishStaticWish(env, updated);
   return json({ campaign: updated, imageUrl: imageUrl(env, request, updated!) });
 }
 
@@ -667,7 +709,7 @@ export async function uploadThemeImage(
   const key = `tenants/${tenantId}/campaigns/${campaignId}/theme-${ts}.${ext}`;
 
   await env.IMAGES.put(key, await file.arrayBuffer(), {
-    httpMetadata: { contentType: file.type },
+    httpMetadata: { contentType: file.type, cacheControl: "public, max-age=31536000, immutable" },
   });
   if (campaign.theme_image_key) {
     await env.IMAGES.delete(campaign.theme_image_key).catch(() => { });
@@ -681,6 +723,7 @@ export async function uploadThemeImage(
     campaignId,
   );
   const updated = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
+  if (updated?.type === "wish" && updated.status === "published") await publishStaticWish(env, updated);
   return json({
     campaign: updated,
     themeImageUrl: themeImageUrl(env, request, updated!),
@@ -715,7 +758,7 @@ export async function uploadGiftImage(
   const ts = now();
   const key = `tenants/${tenantId}/campaigns/${campaignId}/gift-${ts}.${ext}`;
   await env.IMAGES.put(key, await file.arrayBuffer(), {
-    httpMetadata: { contentType: file.type },
+    httpMetadata: { contentType: file.type, cacheControl: "public, max-age=31536000, immutable" },
   });
   if (campaign.gift_image_key) {
     await env.IMAGES.delete(campaign.gift_image_key).catch(() => { });
@@ -729,6 +772,7 @@ export async function uploadGiftImage(
     campaignId,
   );
   const updated = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
+  if (updated?.type === "wish" && updated.status === "published") await publishStaticWish(env, updated);
   return json({
     campaign: updated,
     giftImageUrl: giftImageUrl(env, request, updated!),
@@ -763,7 +807,7 @@ export async function uploadSceneImage(
   const ts = now();
   const key = `tenants/${tenantId}/campaigns/${campaignId}/scene-${ts}.${ext}`;
   await env.IMAGES.put(key, await file.arrayBuffer(), {
-    httpMetadata: { contentType: file.type },
+    httpMetadata: { contentType: file.type, cacheControl: "public, max-age=31536000, immutable" },
   });
   if (campaign.scene_image_key) {
     await env.IMAGES.delete(campaign.scene_image_key).catch(() => { });
@@ -777,6 +821,7 @@ export async function uploadSceneImage(
     campaignId,
   );
   const updated = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
+  if (updated?.type === "wish" && updated.status === "published") await publishStaticWish(env, updated);
   return json({
     campaign: updated,
     sceneImageUrl: sceneImageUrl(env, request, updated!),
