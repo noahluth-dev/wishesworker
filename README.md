@@ -52,6 +52,6 @@ The share URL returned by the publish and campaign-detail APIs is:
 
 `{R2_PUBLIC_URL}/w/{shared-token}/index.html`
 
-The HTML object is edge-cacheable for a short period; versioned image objects use long-lived immutable caching. Editing an already-published wish or replacing one of its images refreshes the HTML at the same URL. Unpublishing or deleting a wish removes its static HTML object. The public page does not perform viewer-event writes.
+The HTML object is edge-cacheable for up to 60 seconds; versioned image objects use long-lived immutable caching. Editing an already-published wish or replacing one of its images refreshes the HTML at the same URL. Unpublishing or deleting a wish removes its static HTML object. The public page does not perform viewer-event writes.
 
 This phase changes published shared `wish` campaigns. Invitation/RSVP campaigns continue using their existing API-backed flow.
