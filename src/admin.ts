@@ -401,7 +401,7 @@ export async function uploadCampaignImage(
   const ts = now();
   const key = `tenants/${tenantId}/campaigns/${campaignId}/${ts}.${ext}`;
   await env.IMAGES.put(key, await file.arrayBuffer(), {
-    httpMetadata: { contentType: file.type },
+    httpMetadata: { contentType: file.type, cacheControl: "public, max-age=31536000, immutable" },
   });
   if (campaign.image_key) {
     await env.IMAGES.delete(campaign.image_key).catch(() => { });
@@ -686,7 +686,7 @@ export async function uploadThemeImage(
   const key = `tenants/${tenantId}/campaigns/${campaignId}/theme-${ts}.${ext}`;
 
   await env.IMAGES.put(key, await file.arrayBuffer(), {
-    httpMetadata: { contentType: file.type },
+    httpMetadata: { contentType: file.type, cacheControl: "public, max-age=31536000, immutable" },
   });
   if (campaign.theme_image_key) {
     await env.IMAGES.delete(campaign.theme_image_key).catch(() => { });
@@ -735,7 +735,7 @@ export async function uploadGiftImage(
   const ts = now();
   const key = `tenants/${tenantId}/campaigns/${campaignId}/gift-${ts}.${ext}`;
   await env.IMAGES.put(key, await file.arrayBuffer(), {
-    httpMetadata: { contentType: file.type },
+    httpMetadata: { contentType: file.type, cacheControl: "public, max-age=31536000, immutable" },
   });
   if (campaign.gift_image_key) {
     await env.IMAGES.delete(campaign.gift_image_key).catch(() => { });
@@ -784,7 +784,7 @@ export async function uploadSceneImage(
   const ts = now();
   const key = `tenants/${tenantId}/campaigns/${campaignId}/scene-${ts}.${ext}`;
   await env.IMAGES.put(key, await file.arrayBuffer(), {
-    httpMetadata: { contentType: file.type },
+    httpMetadata: { contentType: file.type, cacheControl: "public, max-age=31536000, immutable" },
   });
   if (campaign.scene_image_key) {
     await env.IMAGES.delete(campaign.scene_image_key).catch(() => { });
