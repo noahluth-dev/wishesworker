@@ -211,9 +211,10 @@ export async function getCampaign(
   if (campaign.type === "wish" && campaign.status === "published" && env.R2_PUBLIC_URL && env.APP_BUNDLE_URL) {
     await publishStaticWish(env, campaign);
   }
+  const usage = await imageUploadUsage(env, campaignId);
   return json({
     campaign, imageUrl: imageUrl(env, request, campaign), themeImageUrl: themeImageUrl(env, request, campaign), giftImageUrl: giftImageUrl(env, request, campaign),
-    sceneImageUrl: sceneImageUrl(env, request, campaign),
+    sceneImageUrl: sceneImageUrl(env, request, campaign), imageUploadUsage: usage,
     publicUrl: campaign.type === "wish" && campaign.status === "published" && campaign.shared_token && env.R2_PUBLIC_URL && env.APP_BUNDLE_URL ? staticWishUrl(env, campaign.shared_token) : null,
   });
 }
@@ -390,56 +391,103 @@ export async function unpublishCampaign(
   return json({ ok: true });
 }
 
-// POST /api/admin/campaigns/:id/image (multipart, field "image")
-export async function uploadCampaignImage(
-  request: Request,
-  env: Env,
-  campaignId: string,
-): Promise<Response> {
+const IMAGE_UPLOAD_LIMIT = 3;
+const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+type ImageSlot = "scratch" | "opening" | "magic" | "final";
+const IMAGE_SLOT_COLUMNS: Record<ImageSlot, { key: keyof Campaign; contentType: keyof Campaign; prefix: string }> = {
+  scratch: { key: "image_key", contentType: "image_content_type", prefix: "" },
+  opening: { key: "gift_image_key", contentType: "gift_image_content_type", prefix: "gift-" },
+  magic: { key: "scene_image_key", contentType: "scene_image_content_type", prefix: "scene-" },
+  final: { key: "theme_image_key", contentType: "theme_image_content_type", prefix: "theme-" },
+};
+
+async function imageUploadUsage(env: Env, campaignId: string) {
+  const rows = await dbAll<{ slot: ImageSlot; upload_count: number }>(
+    env.DB,
+    "SELECT slot, upload_count FROM campaign_image_uploads WHERE campaign_id = ?",
+    campaignId,
+  );
+  const usage: Record<ImageSlot, number> = { scratch: 0, opening: 0, magic: 0, final: 0 };
+  for (const row of rows) usage[row.slot] = row.upload_count;
+  return { limit: IMAGE_UPLOAD_LIMIT, slots: usage };
+}
+
+async function uploadCampaignSlot(request: Request, env: Env, campaignId: string, slot: ImageSlot): Promise<Response> {
   const { tenantId } = await requireAuth(request, env);
   const campaign = await dbFirst<Campaign>(
-    env.DB,
-    "SELECT * FROM campaigns WHERE id = ? AND tenant_id = ?",
-    campaignId,
-    tenantId,
+    env.DB, "SELECT * FROM campaigns WHERE id = ? AND tenant_id = ?", campaignId, tenantId,
   );
   if (!campaign) throw new HttpError(404, "Campaign not found");
-
   const form = await request.formData();
   const raw = form.get("image");
-  // FormData entries are string | File. Strings happen when a text field
-  // is submitted with the same name, so reject them explicitly.
-  if (raw === null || typeof raw === "string") {
-    throw new HttpError(400, "Missing 'image' file");
+  if (raw === null || typeof raw === "string") throw new HttpError(400, "Missing 'image' file");
+  const file = raw as unknown as { size: number; type: string; arrayBuffer(): Promise<ArrayBuffer> };
+  if (file.size > IMAGE_MAX_BYTES) throw new HttpError(413, "Image must be 5 MB or smaller");
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+    throw new HttpError(400, "Only JPG, PNG, or WebP images are allowed");
   }
-  const file = raw as unknown as {
-    size: number;
-    type: string;
-    arrayBuffer(): Promise<ArrayBuffer>;
-  };
-  if (file.size > 5 * 1024 * 1024) throw new HttpError(413, "Image must be ≤5 MB");
-  const allowed = ["image/jpeg", "image/png", "image/webp"];
-  if (!allowed.includes(file.type)) throw new HttpError(400, "Only JPG, PNG, or WebP");
+
+  await dbRun(env.DB,
+    "INSERT OR IGNORE INTO campaign_image_uploads (campaign_id, slot, upload_count) VALUES (?, ?, 0)",
+    campaignId, slot,
+  );
+  const reservation = await env.DB.prepare(
+    "UPDATE campaign_image_uploads SET upload_count = upload_count + 1 WHERE campaign_id = ? AND slot = ? AND upload_count < ?",
+  ).bind(campaignId, slot, IMAGE_UPLOAD_LIMIT).run();
+  if (reservation.meta.changes === 0) {
+    throw new HttpError(403, "This image slot has reached its 3-upload limit for this campaign.");
+  }
+
+  const columns = IMAGE_SLOT_COLUMNS[slot];
+  const oldKey = campaign[columns.key] as string | null;
   const ext = file.type === "image/jpeg" ? "jpg" : file.type.split("/")[1];
   const ts = now();
-  const key = `tenants/${tenantId}/campaigns/${campaignId}/${ts}.${ext}`;
-  await env.IMAGES.put(key, await file.arrayBuffer(), {
-    httpMetadata: { contentType: file.type, cacheControl: "public, max-age=31536000, immutable" },
-  });
-  if (campaign.image_key) {
-    await env.IMAGES.delete(campaign.image_key).catch(() => { });
+  const key = `tenants/${tenantId}/campaigns/${campaignId}/${columns.prefix}${ts}.${ext}`;
+  let stored = false;
+  try {
+    await env.IMAGES.put(key, await file.arrayBuffer(), {
+      httpMetadata: { contentType: file.type, cacheControl: "public, max-age=31536000, immutable" },
+    });
+    stored = true;
+    const keyColumn = columns.key as string;
+    const typeColumn = columns.contentType as string;
+    await dbRun(env.DB,
+      `UPDATE campaigns SET ${keyColumn} = ?, ${typeColumn} = ?, updated_at = ? WHERE id = ? AND tenant_id = ?`,
+      key, file.type, ts, campaignId, tenantId,
+    );
+  } catch (error) {
+    if (stored) await env.IMAGES.delete(key).catch(() => {});
+    await dbRun(env.DB,
+      "UPDATE campaign_image_uploads SET upload_count = MAX(0, upload_count - 1) WHERE campaign_id = ? AND slot = ?",
+      campaignId, slot,
+    ).catch(() => {});
+    throw error;
   }
-  await dbRun(
-    env.DB,
-    "UPDATE campaigns SET image_key = ?, image_content_type = ?, updated_at = ? WHERE id = ?",
-    key,
-    file.type,
-    ts,
-    campaignId,
-  );
+
+  if (oldKey) await env.IMAGES.delete(oldKey).catch(() => {});
   const updated = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
   if (updated?.type === "wish" && updated.status === "published") await publishStaticWish(env, updated);
-  return json({ campaign: updated, imageUrl: imageUrl(env, request, updated!) });
+  const usage = await imageUploadUsage(env, campaignId);
+  const urls = {
+    imageUrl: updated ? imageUrl(env, request, updated) : null,
+    themeImageUrl: updated ? themeImageUrl(env, request, updated) : null,
+    giftImageUrl: updated ? giftImageUrl(env, request, updated) : null,
+    sceneImageUrl: updated ? sceneImageUrl(env, request, updated) : null,
+  };
+  return json({ campaign: updated, ...urls, imageUploadUsage: usage });
+}
+
+export async function uploadCampaignImage(request: Request, env: Env, campaignId: string) {
+  return uploadCampaignSlot(request, env, campaignId, "scratch");
+}
+export async function uploadGiftImage(request: Request, env: Env, campaignId: string) {
+  return uploadCampaignSlot(request, env, campaignId, "opening");
+}
+export async function uploadSceneImage(request: Request, env: Env, campaignId: string) {
+  return uploadCampaignSlot(request, env, campaignId, "magic");
+}
+export async function uploadThemeImage(request: Request, env: Env, campaignId: string) {
+  return uploadCampaignSlot(request, env, campaignId, "final");
 }
 
 // GET /api/admin/campaigns/:id/recipients
