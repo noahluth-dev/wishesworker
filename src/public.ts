@@ -14,6 +14,7 @@ import {
   getTenantPlan,
   PLAN,
 } from "./lib";
+import { readSiteContent } from "./site-content";
 
 async function bodyJson<T = Record<string, unknown>>(request: Request): Promise<T> {
   const text = await request.text();
@@ -146,7 +147,7 @@ export async function postExperience(
     lookup.campaign.tenant_id
   );
 
-  return json(shapeExperience(env, request, lookup, token, plan));
+  return json({ ...shapeExperience(env, request, lookup, token, plan), siteContent: await readSiteContent(env) });
 }
 
 // POST /api/public/mark-opened { token }
