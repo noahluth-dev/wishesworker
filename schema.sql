@@ -79,3 +79,9 @@ CREATE TABLE IF NOT EXISTS campaign_image_uploads (
   PRIMARY KEY (campaign_id, slot),
   FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS site_content (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  content_json TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
