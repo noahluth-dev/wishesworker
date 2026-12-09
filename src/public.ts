@@ -146,7 +146,13 @@ export async function postExperience(
     lookup.campaign.tenant_id
   );
 
-  return json(shapeExperience(env, request, lookup, token, plan));
+  const response = shapeExperience(env, request, lookup, token, plan) as Record<string, unknown>;
+  const contentRow = await dbFirst<{ content_json: string }>(env.DB, "SELECT content_json FROM site_content WHERE id = 1");
+  if (contentRow?.content_json) {
+    try { response.siteContent = JSON.parse(contentRow.content_json); }
+    catch { console.error("Invalid site content JSON; serving experience without custom copy."); }
+  }
+  return json(response);
 }
 
 // POST /api/public/mark-opened { token }
