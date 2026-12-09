@@ -1,5 +1,6 @@
 import type { Campaign, Env } from "./lib";
 import { getTenantPlan } from "./lib";
+import { readSiteContent } from "./site-content";
 
 interface StaticExperienceData {
   campaignId: string;
@@ -17,6 +18,7 @@ interface StaticExperienceData {
   rsvpState: { submitted: false };
   token: string;
   watermark: boolean;
+  siteContent: { en: Record<string, string>; si: Record<string, string> };
 }
 
 function publicBase(env: Env): string {
@@ -92,6 +94,7 @@ export async function publishStaticWish(env: Env, campaign: Campaign): Promise<s
     rsvpState: { submitted: false },
     token: campaign.shared_token,
     watermark: plan.watermark,
+    siteContent: await readSiteContent(env),
   };
   const key = `w/${campaign.shared_token}/index.html`;
   await env.IMAGES.put(key, renderHtml(appBundleUrl, data), {
