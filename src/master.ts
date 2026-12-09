@@ -167,3 +167,30 @@ export async function updateTenantPlan(
   );
   return json({ ok: true, plan: planId });
 }
+// GET /api/master/site-content
+export async function getSiteContent(request: Request, env: Env): Promise<Response> {
+  requireMaster(request, env);
+  const row = await dbFirst<{ content_json: string; updated_at: number }>(env.DB, "SELECT content_json, updated_at FROM site_content WHERE id = 1");
+  let content: unknown = null;
+  if (row?.content_json) { try { content = JSON.parse(row.content_json); } catch { throw new HttpError(500, "Stored site content is invalid JSON"); } }
+  return json({ content, updatedAt: row?.updated_at ?? null });
+}
+
+// PUT /api/master/site-content
+export async function putSiteContent(request: Request, env: Env): Promise<Response> {
+  requireMaster(request, env);
+  const body = await bodyJson<{ content?: unknown }>(request);
+  if (!body.content || typeof body.content !== "object" || Array.isArray(body.content)) throw new HttpError(400, "content must be an object containing en and si translations");
+  const content = body.content as Record<string, unknown>;
+  for (const lang of ["en", "si"]) {
+    const entries = content[lang];
+    if (!entries || typeof entries !== "object" || Array.isArray(entries)) throw new HttpError(400, "Missing " + lang + " translation dictionary");
+    const values = Object.values(entries as Record<string, unknown>);
+    if (values.length > 100 || values.some((v) => typeof v !== "string" || v.length > 1000)) throw new HttpError(400, "Translations must contain at most 100 text values, each up to 1000 characters");
+  }
+  const serialized = JSON.stringify({ en: content.en, si: content.si });
+  if (serialized.length > 50000) throw new HttpError(413, "Site content is too large");
+  const updatedAt = now();
+  await dbRun(env.DB, "INSERT INTO site_content (id, content_json, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET content_json = excluded.content_json, updated_at = excluded.updated_at", serialized, updatedAt);
+  return json({ ok: true, content: JSON.parse(serialized), updatedAt });
+}
