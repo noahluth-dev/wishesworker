@@ -17,6 +17,7 @@ interface StaticExperienceData {
   rsvpState: { submitted: false };
   token: string;
   watermark: boolean;
+  siteContent: { en: Record<string, string>; si: Record<string, string> } | null;
 }
 
 function publicBase(env: Env): string {
@@ -76,6 +77,9 @@ export async function publishStaticWish(env: Env, campaign: Campaign): Promise<s
     throw new Error("APP_BUNDLE_URL must point to the hosted Wishcraft app bundle directory containing app.js and app.css.");
   }
   const { plan } = await getTenantPlan(env.DB, campaign.tenant_id);
+  const contentRow = await env.DB.prepare("SELECT content_json FROM site_content WHERE id = 1").first<{ content_json: string }>();
+  let siteContent: StaticExperienceData["siteContent"] = null;
+  if (contentRow?.content_json) { try { siteContent = JSON.parse(contentRow.content_json); } catch { console.error("Invalid site content JSON; publishing with built-in defaults."); } }
   const data: StaticExperienceData = {
     campaignId: campaign.id,
     type: "wish",
@@ -92,6 +96,7 @@ export async function publishStaticWish(env: Env, campaign: Campaign): Promise<s
     rsvpState: { submitted: false },
     token: campaign.shared_token,
     watermark: plan.watermark,
+    siteContent,
   };
   const key = `w/${campaign.shared_token}/index.html`;
   await env.IMAGES.put(key, renderHtml(appBundleUrl, data), {
