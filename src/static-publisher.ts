@@ -7,6 +7,8 @@ interface StaticExperienceData {
   isPreview: false;
   senderName: string;
   revealMessage: string;
+  revealMessageEn: string;
+  revealMessageSi: string;
   imageUrl: string | null;
   themeImageUrl: string | null;
   giftImageUrl: string | null;
@@ -87,6 +89,8 @@ export async function publishStaticWish(env: Env, campaign: Campaign): Promise<s
     isPreview: false,
     senderName: campaign.sender_name,
     revealMessage: campaign.reveal_message,
+    revealMessageEn: campaign.reveal_message_en ?? campaign.reveal_message,
+    revealMessageSi: campaign.reveal_message_si ?? campaign.reveal_message,
     imageUrl: assetUrl(env, campaign.image_key),
     themeImageUrl: assetUrl(env, campaign.theme_image_key),
     giftImageUrl: assetUrl(env, campaign.gift_image_key),
