@@ -18,6 +18,7 @@ interface StaticExperienceData {
   token: string;
   watermark: boolean;
   siteContent: { en: Record<string, string>; si: Record<string, string> } | null;
+  siteContentUrl: string;
 }
 
 function publicBase(env: Env): string {
@@ -97,6 +98,7 @@ export async function publishStaticWish(env: Env, campaign: Campaign): Promise<s
     token: campaign.shared_token,
     watermark: plan.watermark,
     siteContent,
+    siteContentUrl: `${publicBase(env)}/site-content/current.json`,
   };
   const key = `w/${campaign.shared_token}/index.html`;
   await env.IMAGES.put(key, renderHtml(appBundleUrl, data), {
