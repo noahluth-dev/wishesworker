@@ -96,6 +96,8 @@ function shapeExperience(
     isPreview,
     senderName: campaign.sender_name,
     revealMessage: campaign.reveal_message,
+    revealMessageEn: campaign.reveal_message_en ?? campaign.reveal_message,
+    revealMessageSi: campaign.reveal_message_si ?? campaign.reveal_message,
     imageUrl: imageUrl(env, request, campaign),
     themeImageUrl: themeImageUrl(env, request, campaign),
     giftImageUrl: giftImageUrl(env, request, campaign),

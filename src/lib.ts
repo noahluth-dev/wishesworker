@@ -28,6 +28,8 @@ export interface Campaign {
   status: "draft" | "published";
   sender_name: string;
   reveal_message: string;
+  reveal_message_en: string | null;
+  reveal_message_si: string | null;
   image_key: string | null;
   image_content_type: string | null;
   theme_image_key: string | null;
