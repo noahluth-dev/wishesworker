@@ -145,6 +145,8 @@ export async function createCampaign(request: Request, env: Env): Promise<Respon
     name?: string;
     senderName?: string;
     revealMessage?: string;
+    revealMessageEn?: string;
+    revealMessageSi?: string;
     eventTitle?: string;
     eventDescription?: string;
     eventDate?: string;
@@ -157,9 +159,14 @@ export async function createCampaign(request: Request, env: Env): Promise<Respon
   }
   const name = (body.name ?? "").trim();
   const senderName = (body.senderName ?? "").trim();
-  const revealMessage = (body.revealMessage ?? "").trim();
+  const revealMessageEn = (body.revealMessageEn ?? body.revealMessage ?? "").trim();
+  const revealMessageSi = (body.revealMessageSi ?? body.revealMessage ?? "").trim();
+  const revealMessage = (body.revealMessage ?? revealMessageEn ?? revealMessageSi).trim();
   if (!name || !senderName || !revealMessage) {
-    throw new HttpError(400, "name, senderName, and revealMessage are required");
+    throw new HttpError(400, "name and senderName are required");
+  }
+  if (body.type === "wish" && (!revealMessageEn || !revealMessageSi)) {
+    throw new HttpError(400, "Both English and Sinhala wish messages are required");
   }
   const id = crypto.randomUUID();
   const ts = now();
@@ -169,15 +176,18 @@ export async function createCampaign(request: Request, env: Env): Promise<Respon
     env.DB,
     `INSERT INTO campaigns (
       id, tenant_id, type, name, status, sender_name, reveal_message,
+      reveal_message_en, reveal_message_si,
       event_title, event_description, event_date, event_time, event_location,
       rsvp_enabled, shared_token, preview_token, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     tenantId,
     body.type,
     name,
     senderName,
     revealMessage,
+    body.type === "wish" ? revealMessageEn : null,
+    body.type === "wish" ? revealMessageSi : null,
     body.eventTitle ?? null,
     body.eventDescription ?? null,
     body.eventDate ?? null,
@@ -244,10 +254,12 @@ export async function updateCampaign(
   };
   setField("name", typeof body.name === "string" ? body.name.trim() : undefined);
   setField("sender_name", typeof body.senderName === "string" ? body.senderName.trim() : undefined);
-  setField(
-    "reveal_message",
-    typeof body.revealMessage === "string" ? body.revealMessage.trim() : undefined,
-  );
+  const legacyMessage = typeof body.revealMessage === "string" ? body.revealMessage.trim() : undefined;
+  const englishMessage = typeof body.revealMessageEn === "string" ? body.revealMessageEn.trim() : undefined;
+  const sinhalaMessage = typeof body.revealMessageSi === "string" ? body.revealMessageSi.trim() : undefined;
+  setField("reveal_message", legacyMessage ?? englishMessage);
+  setField("reveal_message_en", englishMessage);
+  setField("reveal_message_si", sinhalaMessage);
   setField("event_title", typeof body.eventTitle === "string" ? body.eventTitle : undefined);
   setField(
     "event_description",
