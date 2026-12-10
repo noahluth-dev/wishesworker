@@ -10,13 +10,11 @@ database_id = "534b420d-3d93-4298-a889-a2d3be775c23"
 [[r2_buckets]]
 binding = "IMAGES"
 bucket_name = "wishcraft-images"
-APP_BUNDLE_URL = "https://wishcraft-portal.gifteka.workers.dev"
+
+[vars]
 R2_PUBLIC_URL = "https://pub-ff7e264ea50346d78a75a106860f9001.r2.dev"
+APP_BUNDLE_URL = "https://pub-ff7e264ea50346d78a75a106860f9001.r2.dev/wishcraft-app"
 
 # Secrets (set via `wrangler secret put`, NOT here):
 #   JWT_SECRET      long random string (openssl rand -base64 48)
 #   MASTER_SECRET   long random string (your provisioning password)
-# Optional vars:
-# [vars]
-# Public R2 bucket domain. This domain serves static wish pages and uploaded images.
-# Shared Wishcraft app bundle directory; it must contain app.js and app.css.
