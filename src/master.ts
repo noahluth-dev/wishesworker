@@ -10,7 +10,9 @@ import {
   dbRun,
   PLANS,
   PlanId,
+  Campaign,
 } from "./lib";
+import { publishStaticWish } from "./static-publisher";
 
 async function bodyJson<T = Record<string, unknown>>(request: Request): Promise<T> {
   const text = await request.text();
@@ -191,6 +193,38 @@ export async function putSiteContent(request: Request, env: Env): Promise<Respon
   const serialized = JSON.stringify({ en: content.en, si: content.si });
   if (serialized.length > 50000) throw new HttpError(413, "Site content is too large");
   const updatedAt = now();
+  // Publish one shared, cacheable R2 document. Public wish pages fetch this
+  // same object, so a content edit does not require customer-side action.
+  await env.IMAGES.put("site-content/current.json", serialized, {
+    httpMetadata: {
+      contentType: "application/json; charset=utf-8",
+      cacheControl: "public, max-age=60, s-maxage=60",
+    },
+  });
   await dbRun(env.DB, "INSERT INTO site_content (id, content_json, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET content_json = excluded.content_json, updated_at = excluded.updated_at", serialized, updatedAt);
-  return json({ ok: true, content: JSON.parse(serialized), updatedAt });
+
+  // Upgrade/rebuild published static wish HTML so existing links learn the
+  // shared content URL. Tokens and all campaign assets/data remain unchanged.
+  const publishedWishes = await dbAll<Campaign>(
+    env.DB,
+    "SELECT * FROM campaigns WHERE type = 'wish' AND status = 'published' AND shared_token IS NOT NULL",
+  );
+  let republished = 0;
+  const republishErrors: string[] = [];
+  for (const campaign of publishedWishes) {
+    try {
+      await publishStaticWish(env, campaign);
+      republished += 1;
+    } catch (error) {
+      console.error("Failed to refresh published wish", campaign.id, error);
+      republishErrors.push(campaign.id);
+    }
+  }
+  return json({
+    ok: true,
+    content: JSON.parse(serialized),
+    updatedAt,
+    republished,
+    republishFailures: republishErrors.length,
+  });
 }
