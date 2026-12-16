@@ -129,7 +129,7 @@ export default {
         if (action === "provision" && method === "POST") return await postProvision(request, env);\n        if (action === "wishes") {
           if (method === "GET") return await listOwnerWishes(request, env);
           if (method === "POST") return await createOwnerWish(request, env);
-          if (parts[3] && parts[4] === "publish" && method === "POST") return await publishOwnerWish(request, env, parts[3]);
+          if (parts[3] && parts[4] === "image" && method === "POST") return await uploadOwnerWishImage(request, env, parts[3]);\n          if (parts[3] && parts[4] === "publish" && method === "POST") return await publishOwnerWish(request, env, parts[3]);
           if (parts[3] && parts[4] === "unpublish" && method === "POST") return await unpublishOwnerWish(request, env, parts[3]);
         }
 
