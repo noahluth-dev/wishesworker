@@ -5,6 +5,7 @@ interface StaticExperienceData {
   campaignId: string;
   type: "wish";
   occasion: "christmas" | "new_year";
+  templateId: string;
   audience: "personal" | "business";
   isPreview: false;
   senderName: string;
@@ -95,6 +96,7 @@ export async function publishStaticWish(env: Env, campaign: Campaign): Promise<s
     campaignId: campaign.id,
     type: "wish",
     occasion: campaign.occasion ?? "christmas",
+    templateId: campaign.template_id ?? campaign.occasion ?? "christmas",
     audience: campaign.audience ?? "personal",
     isPreview: false,
     senderName: campaign.sender_name,
