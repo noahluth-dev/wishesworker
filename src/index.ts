@@ -33,7 +33,18 @@ import {
   createOwnerWish,
   uploadOwnerWishImage,
   publishOwnerWish,
-  unpublishOwnerWish
+  unpublishOwnerWish,
+  listOwnerCampaigns,
+  createOwnerCampaign,
+  getOwnerCampaign,
+  updateOwnerCampaign,
+  deleteOwnerCampaign,
+  uploadOwnerCampaignImage,
+  listOwnerRecipients,
+  addOwnerRecipients,
+  updateOwnerRecipient,
+  deleteOwnerRecipient,
+  regenerateOwnerRecipient
 } from "./master";
 
 export default {
@@ -132,12 +143,33 @@ export default {
       if (parts[0] === "api" && parts[1] === "master") {
         const action = parts[2];
         if (action === "provision" && method === "POST") return await postProvision(request, env);
-        if (action === "wishes") {
-          if (method === "GET") return await listOwnerWishes(request, env);
-          if (method === "POST") return await createOwnerWish(request, env);
-          if (parts[3] && parts[4] === "image" && method === "POST") return await uploadOwnerWishImage(request, env, parts[3]);
-          if (parts[3] && parts[4] === "publish" && method === "POST") return await publishOwnerWish(request, env, parts[3]);
-          if (parts[3] && parts[4] === "unpublish" && method === "POST") return await unpublishOwnerWish(request, env, parts[3]);
+        if (action === "campaigns") {
+          if (parts.length === 3) {
+            if (method === "GET") return await listOwnerCampaigns(request, env);
+            if (method === "POST") return await createOwnerCampaign(request, env);
+          }
+          if (parts[3]) {
+            const id = parts[3], sub = parts[4];
+            if (!sub && method === "GET") return await getOwnerCampaign(request, env, id);
+            if (!sub && method === "PATCH") return await updateOwnerCampaign(request, env, id);
+            if (!sub && method === "DELETE") return await deleteOwnerCampaign(request, env, id);
+            if (sub === "publish" && method === "POST") return await publishOwnerWish(request, env, id);
+            if (sub === "unpublish" && method === "POST") return await unpublishOwnerWish(request, env, id);
+            if (sub === "image" && method === "POST") return await uploadOwnerCampaignImage(request, env, id, "scratch");
+            if (sub === "opening-image" && method === "POST") return await uploadOwnerCampaignImage(request, env, id, "opening");
+            if (sub === "magic-image" && method === "POST") return await uploadOwnerCampaignImage(request, env, id, "magic");
+            if (sub === "final-image" && method === "POST") return await uploadOwnerCampaignImage(request, env, id, "final");
+            if (sub === "recipients") {
+              if (method === "GET") return await listOwnerRecipients(request, env, id);
+              if (method === "POST") return await addOwnerRecipients(request, env, id);
+            }
+          }
+        }
+        if (action === "recipients" && parts[3]) {
+          const id = parts[3], sub = parts[4];
+          if (!sub && method === "PATCH") return await updateOwnerRecipient(request, env, id);
+          if (!sub && method === "DELETE") return await deleteOwnerRecipient(request, env, id);
+          if (sub === "regenerate" && method === "POST") return await regenerateOwnerRecipient(request, env, id);
         }
 
         if (action === "site-content" && method === "GET") return await getSiteContent(request, env);
