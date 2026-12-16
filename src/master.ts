@@ -169,62 +169,120 @@ export async function updateTenantPlan(
   );
   return json({ ok: true, plan: planId });
 }
+// Template content is stored independently by template and language.
+const SUPPORTED_TEMPLATE_LANGUAGES = ["en", "si", "ta"] as const;
+const TEMPLATE_IDS = ["christmas", "new_year"] as const;
+
+function normalizeTemplateContent(value: unknown): Record<string, Record<string, Record<string, string>>> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const input = value as Record<string, unknown>;
+  const templates = (input.templates && typeof input.templates === "object" && !Array.isArray(input.templates)
+    ? input.templates : input) as Record<string, unknown>;
+  const output: Record<string, Record<string, Record<string, string>>> = {};
+  for (const templateId of TEMPLATE_IDS) {
+    const template = templates[templateId];
+    if (!template || typeof template !== "object" || Array.isArray(template)) continue;
+    const languages = template as Record<string, unknown>;
+    output[templateId] = {};
+    for (const lang of SUPPORTED_TEMPLATE_LANGUAGES) {
+      const entries = languages[lang];
+      if (!entries || typeof entries !== "object" || Array.isArray(entries)) continue;
+      output[templateId][lang] = Object.fromEntries(
+        Object.entries(entries as Record<string, unknown>)
+          .filter(([, v]) => typeof v === "string")
+          .map(([k, v]) => [k, String(v)]),
+      );
+    }
+  }
+  return output;
+}
+
 // GET /api/master/site-content
 export async function getSiteContent(request: Request, env: Env): Promise<Response> {
   requireMaster(request, env);
-  const row = await dbFirst<{ content_json: string; updated_at: number }>(env.DB, "SELECT content_json, updated_at FROM site_content WHERE id = 1");
-  let content: unknown = null;
-  if (row?.content_json) { try { content = JSON.parse(row.content_json); } catch { throw new HttpError(500, "Stored site content is invalid JSON"); } }
-  return json({ content, updatedAt: row?.updated_at ?? null });
+  const row = await dbFirst<{ content_json: string; updated_at: number }>(
+    env.DB, "SELECT content_json, updated_at FROM site_content WHERE id = 1",
+  );
+  let stored: unknown = null;
+  if (row?.content_json) {
+    try { stored = JSON.parse(row.content_json); }
+    catch { throw new HttpError(500, "Stored template content is invalid JSON"); }
+  }
+  // Legacy { en, si } content is exposed as the Christmas template until migrated.
+  let templates = normalizeTemplateContent(stored);
+  if (stored && typeof stored === "object" && !("templates" in (stored as object))) {
+    const legacy = stored as Record<string, unknown>;
+    if (legacy.en || legacy.si) {
+      templates.christmas = templates.christmas || {};
+      for (const lang of ["en", "si"] as const) {
+        const entries = legacy[lang];
+        if (entries && typeof entries === "object" && !Array.isArray(entries)) {
+          templates.christmas[lang] = Object.fromEntries(
+            Object.entries(entries as Record<string, unknown>).filter(([, v]) => typeof v === "string").map(([k,v]) => [k,String(v)])
+          );
+        }
+      }
+    }
+  }
+  return json({ templates, updatedAt: row?.updated_at ?? null });
 }
 
-// PUT /api/master/site-content
+// PUT /api/master/site-content { templateId, content: { en, si, ta } }
 export async function putSiteContent(request: Request, env: Env): Promise<Response> {
   requireMaster(request, env);
-  const body = await bodyJson<{ content?: unknown }>(request);
-  if (!body.content || typeof body.content !== "object" || Array.isArray(body.content)) throw new HttpError(400, "content must be an object containing en and si translations");
-  const content = body.content as Record<string, unknown>;
-  for (const lang of ["en", "si"]) {
-    const entries = content[lang];
-    if (!entries || typeof entries !== "object" || Array.isArray(entries)) throw new HttpError(400, "Missing " + lang + " translation dictionary");
-    const values = Object.values(entries as Record<string, unknown>);
-    if (values.length > 100 || values.some((v) => typeof v !== "string" || v.length > 1000)) throw new HttpError(400, "Translations must contain at most 100 text values, each up to 1000 characters");
+  const body = await bodyJson<{ templateId?: string; content?: unknown }>(request);
+  const templateId = body.templateId;
+  if (!templateId || !/^[a-z0-9_-]{2,40}$/.test(templateId)) {
+    throw new HttpError(400, "A valid templateId is required");
   }
-  const serialized = JSON.stringify({ en: content.en, si: content.si });
-  if (serialized.length > 50000) throw new HttpError(413, "Site content is too large");
+  if (!body.content || typeof body.content !== "object" || Array.isArray(body.content)) {
+    throw new HttpError(400, "content must contain en, si and ta translation dictionaries");
+  }
+  const content = body.content as Record<string, unknown>;
+  for (const lang of SUPPORTED_TEMPLATE_LANGUAGES) {
+    const entries = content[lang];
+    if (!entries || typeof entries !== "object" || Array.isArray(entries)) {
+      throw new HttpError(400, "Missing " + lang + " translation dictionary");
+    }
+    const values = Object.values(entries as Record<string, unknown>);
+    if (values.length > 150 || values.some((v) => typeof v !== "string" || v.length > 1500)) {
+      throw new HttpError(400, "Translations must contain at most 150 text values, each up to 1500 characters");
+    }
+  }
+  const row = await dbFirst<{ content_json: string }>(env.DB, "SELECT content_json FROM site_content WHERE id = 1");
+  let existing: Record<string, any> = {};
+  if (row?.content_json) {
+    try { existing = JSON.parse(row.content_json); } catch { existing = {}; }
+  }
+  const templates = normalizeTemplateContent(existing);
+  templates[templateId] = Object.fromEntries(
+    SUPPORTED_TEMPLATE_LANGUAGES.map((lang) => [lang, content[lang] as Record<string, string>]),
+  );
+  const serialized = JSON.stringify({ version: 2, templates });
+  if (serialized.length > 150000) throw new HttpError(413, "Template content is too large");
   const updatedAt = now();
-  // Publish one shared, cacheable R2 document. Public wish pages fetch this
-  // same object, so a content edit does not require customer-side action.
   await env.IMAGES.put("site-content/current.json", serialized, {
-    httpMetadata: {
-      contentType: "application/json; charset=utf-8",
-      cacheControl: "public, max-age=60, s-maxage=60",
-    },
+    httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl: "public, max-age=60, s-maxage=60" },
   });
-  await dbRun(env.DB, "INSERT INTO site_content (id, content_json, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET content_json = excluded.content_json, updated_at = excluded.updated_at", serialized, updatedAt);
+  await dbRun(env.DB,
+    "INSERT INTO site_content (id, content_json, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET content_json = excluded.content_json, updated_at = excluded.updated_at",
+    serialized, updatedAt,
+  );
 
-  // Upgrade/rebuild published static wish HTML so existing links learn the
-  // shared content URL. Tokens and all campaign assets/data remain unchanged.
+  // Re-publish only wishes using this template. The public URL/token and all customer assets remain unchanged.
   const publishedWishes = await dbAll<Campaign>(
     env.DB,
-    "SELECT * FROM campaigns WHERE type = 'wish' AND status = 'published' AND shared_token IS NOT NULL",
+    "SELECT * FROM campaigns WHERE type = 'wish' AND status = 'published' AND shared_token IS NOT NULL AND occasion = ?",
+    templateId,
   );
   let republished = 0;
   const republishErrors: string[] = [];
   for (const campaign of publishedWishes) {
-    try {
-      await publishStaticWish(env, campaign);
-      republished += 1;
-    } catch (error) {
+    try { await publishStaticWish(env, campaign); republished += 1; }
+    catch (error) {
       console.error("Failed to refresh published wish", campaign.id, error);
       republishErrors.push(campaign.id);
     }
   }
-  return json({
-    ok: true,
-    content: JSON.parse(serialized),
-    updatedAt,
-    republished,
-    republishFailures: republishErrors.length,
-  });
+  return json({ ok: true, templateId, templates, updatedAt, republished, republishFailures: republishErrors.length });
 }
