@@ -11,8 +11,14 @@ import {
   PLANS,
   PlanId,
   Campaign,
+  Recipient,
+  generateToken,
+  imageUrl,
+  themeImageUrl,
+  giftImageUrl,
+  sceneImageUrl,
 } from "./lib";
-import { publishStaticWish } from "./static-publisher";
+import { deleteStaticWish, publishStaticWish, staticWishUrl } from "./static-publisher";
 
 async function bodyJson<T = Record<string, unknown>>(request: Request): Promise<T> {
   const text = await request.text();
@@ -232,15 +238,15 @@ export async function uploadOwnerWishImage(request: Request, env: Env, id: strin
 
 export async function publishOwnerWish(request: Request, env: Env, id: string): Promise<Response> {
   requireMaster(request, env);
-  const campaign=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id = ? AND type = 'wish'",id);
-  if(!campaign) throw new HttpError(404,"Wish not found");
-  if(!campaign.image_key) throw new HttpError(400,"Upload a scratch/reveal image before publishing");
-  if(!env.R2_PUBLIC_URL || !env.APP_BUNDLE_URL) throw new HttpError(503,"Static publishing is not configured");
-  const token=campaign.shared_token || generateToken();
+  const campaign=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id = ? AND (type='wish' OR type='invitation')",id);
+  if(!campaign) throw new HttpError(404,"Campaign not found");
+  if(!campaign.image_key) throw new HttpError(400,"Upload the main reveal image before publishing");
+  if(campaign.type==="wish" && (!env.R2_PUBLIC_URL || !env.APP_BUNDLE_URL)) throw new HttpError(503,"Static publishing is not configured");
+  const token=campaign.type==="wish" ? (campaign.shared_token || generateToken()) : campaign.shared_token;
   await dbRun(env.DB,"UPDATE campaigns SET status='published', shared_token=?, updated_at=? WHERE id=?",token,now(),id);
   const updated=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id=?",id);
   try {
-    const publicUrl=await publishStaticWish(env,updated!);
+    const publicUrl=updated?.type==="wish" ? await publishStaticWish(env,updated!) : null;
     return json({publicUrl,campaign:updated});
   } catch(error) {
     await dbRun(env.DB,"UPDATE campaigns SET status='draft', shared_token=? WHERE id=?",campaign.shared_token,id);
@@ -250,13 +256,173 @@ export async function publishOwnerWish(request: Request, env: Env, id: string): 
 
 export async function unpublishOwnerWish(request: Request, env: Env, id: string): Promise<Response> {
   requireMaster(request, env);
-  const campaign=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id = ? AND type='wish'",id);
-  if(!campaign) throw new HttpError(404,"Wish not found");
+  const campaign=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id = ?",id);
+  if(!campaign) throw new HttpError(404,"Campaign not found");
   await dbRun(env.DB,"UPDATE campaigns SET status='draft', updated_at=? WHERE id=?",now(),id);
-  await deleteStaticWish(env,campaign.shared_token);
+  if(campaign.type==="wish") await deleteStaticWish(env,campaign.shared_token);
   return json({ok:true});
 }
 
+/* Owner campaign operations mirror the customer portal, but are authorized by
+   the master secret and always resolve the tenant from the selected campaign. */
+const OWNER_IMAGE_LIMIT = 3;
+const OWNER_IMAGE_SLOTS = {
+  scratch: { key: "image_key", contentType: "image_content_type", prefix: "" },
+  opening: { key: "gift_image_key", contentType: "gift_image_content_type", prefix: "gift-" },
+  magic: { key: "scene_image_key", contentType: "scene_image_content_type", prefix: "scene-" },
+  final: { key: "theme_image_key", contentType: "theme_image_content_type", prefix: "theme-" },
+} as const;
+type OwnerImageSlot = keyof typeof OWNER_IMAGE_SLOTS;
+
+async function ownerCampaign(id: string, env: Env) {
+  const campaign = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", id);
+  if (!campaign) throw new HttpError(404, "Campaign not found");
+  return campaign;
+}
+async function ownerImageUsage(env: Env, id: string) {
+  const rows = await dbAll<{slot:OwnerImageSlot;upload_count:number}>(env.DB,
+    "SELECT slot, upload_count FROM campaign_image_uploads WHERE campaign_id = ?", id);
+  const slots: Record<OwnerImageSlot,number> = {scratch:0,opening:0,magic:0,final:0};
+  rows.forEach(r => { if (r.slot in slots) slots[r.slot] = r.upload_count; });
+  return {limit:OWNER_IMAGE_LIMIT,slots};
+}
+export async function listOwnerCampaigns(request: Request, env: Env): Promise<Response> {
+  requireMaster(request,env);
+  const rows = await dbAll<any>(env.DB,
+    `SELECT c.*, t.slug AS tenant_slug, t.customer_name,
+      (SELECT COUNT(*) FROM recipients r WHERE r.campaign_id=c.id) AS recipient_count,
+      (SELECT COUNT(*) FROM recipients r WHERE r.campaign_id=c.id AND r.opened_at IS NOT NULL) AS opened_count,
+      (SELECT COUNT(*) FROM recipients r WHERE r.campaign_id=c.id AND r.rsvped_at IS NOT NULL) AS rsvp_count
+     FROM campaigns c JOIN tenants t ON t.id=c.tenant_id ORDER BY c.created_at DESC LIMIT 300`);
+  return json({campaigns:rows.map(c=>({...c,
+    publicUrl:c.type==="wish" && c.status==="published" && c.shared_token && env.R2_PUBLIC_URL && env.APP_BUNDLE_URL ? staticWishUrl(env,c.shared_token) : null
+  }))});
+}
+export async function createOwnerCampaign(request: Request, env: Env): Promise<Response> {
+  requireMaster(request,env);
+  const b=await bodyJson<any>(request);
+  const slug=String(b.tenantSlug||"").trim().toLowerCase();
+  const tenant=await dbFirst<{id:string;slug:string}>(env.DB,"SELECT id,slug FROM tenants WHERE slug=? AND status='active'",slug);
+  if(!tenant) throw new HttpError(404,"Active customer account not found");
+  if(b.type!=="wish" && b.type!=="invitation") throw new HttpError(400,"Choose a wish or invitation");
+  const name=String(b.name||"").trim(), sender=String(b.senderName||"").trim();
+  const en=String(b.revealMessageEn ?? b.revealMessage ?? "").trim();
+  const si=String(b.revealMessageSi ?? b.revealMessage ?? "").trim();
+  const legacy=String(b.revealMessage ?? en ?? si).trim();
+  if(!name || !sender || !legacy) throw new HttpError(400,"Campaign name, sender and message are required");
+  if(b.type==="wish" && (!en || !si)) throw new HttpError(400,"English and Sinhala messages are required for wishes");
+  const occasion=b.occasion==="new_year"?"new_year":"christmas";
+  const templateId=typeof b.templateId==="string" && /^[a-z0-9_-]{2,40}$/.test(b.templateId) ? b.templateId : occasion;
+  const id=crypto.randomUUID(), ts=now(), previewToken=generateToken();
+  await dbRun(env.DB,
+    `INSERT INTO campaigns (id,tenant_id,type,name,status,sender_name,reveal_message,reveal_message_en,reveal_message_si,
+      occasion,template_id,audience,event_title,event_description,event_date,event_time,event_location,rsvp_enabled,
+      shared_token,preview_token,created_at,updated_at)
+     VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id,tenant.id,b.type,name,sender,legacy,b.type==="wish"?en:null,b.type==="wish"?si:null,
+    occasion,templateId,b.audience==="business"?"business":"personal",
+    b.eventTitle||null,b.eventDescription||null,b.eventDate||null,b.eventTime||null,b.eventLocation||null,
+    b.rsvpEnabled?1:0,null,previewToken,ts,ts);
+  return json({campaign:await ownerCampaign(id,env),tenantSlug:tenant.slug});
+}
+export async function getOwnerCampaign(request: Request, env: Env, id: string): Promise<Response> {
+  requireMaster(request,env);
+  const c=await ownerCampaign(id,env);
+  const usage=await ownerImageUsage(env,id);
+  return json({campaign:c,imageUrl:imageUrl(env,request,c),themeImageUrl:themeImageUrl(env,request,c),
+    giftImageUrl:giftImageUrl(env,request,c),sceneImageUrl:sceneImageUrl(env,request,c),imageUploadUsage:usage,
+    publicUrl:c.type==="wish" && c.status==="published" && c.shared_token && env.R2_PUBLIC_URL && env.APP_BUNDLE_URL ? staticWishUrl(env,c.shared_token) : null});
+}
+export async function updateOwnerCampaign(request: Request, env: Env, id: string): Promise<Response> {
+  requireMaster(request,env);
+  const old=await ownerCampaign(id,env), b=await bodyJson<Record<string,unknown>>(request);
+  const columns:Record<string,string>={name:"name",senderName:"sender_name",revealMessage:"reveal_message",
+    revealMessageEn:"reveal_message_en",revealMessageSi:"reveal_message_si",eventTitle:"event_title",
+    eventDescription:"event_description",eventDate:"event_date",eventTime:"event_time",eventLocation:"event_location"};
+  const sets:string[]=[], values:unknown[]=[];
+  for(const [key,col] of Object.entries(columns)) if(typeof b[key]==="string"){sets.push(col+" = ?");values.push((b[key] as string).trim());}
+  if(old.type==="wish"){
+    if(b.occasion==="christmas"||b.occasion==="new_year"){sets.push("occasion=?");values.push(b.occasion);}
+    if(typeof b.templateId==="string" && /^[a-z0-9_-]{2,40}$/.test(b.templateId)){sets.push("template_id=?");values.push(b.templateId);}
+    if(b.audience==="personal"||b.audience==="business"){sets.push("audience=?");values.push(b.audience);}
+  }
+  if(typeof b.rsvpEnabled==="boolean"){sets.push("rsvp_enabled=?");values.push(b.rsvpEnabled?1:0);}
+  if(!sets.length) throw new HttpError(400,"No fields to update");
+  sets.push("updated_at=?");values.push(now(),id);
+  await dbRun(env.DB,"UPDATE campaigns SET "+sets.join(", ")+" WHERE id=?",...values);
+  const updated=await ownerCampaign(id,env);
+  if(updated.type==="wish" && updated.status==="published") await publishStaticWish(env,updated);
+  return getOwnerCampaign(new Request(request.url,{headers:request.headers}),env,id);
+}
+export async function deleteOwnerCampaign(request: Request, env: Env, id: string): Promise<Response> {
+  requireMaster(request,env);
+  const c=await ownerCampaign(id,env);
+  for(const key of [c.image_key,c.theme_image_key,c.gift_image_key,c.scene_image_key]) if(key) await env.IMAGES.delete(key).catch(()=>{});
+  if(c.type==="wish") await deleteStaticWish(env,c.shared_token).catch(()=>{});
+  await dbRun(env.DB,"DELETE FROM campaigns WHERE id=?",id);
+  return json({ok:true});
+}
+export async function uploadOwnerCampaignImage(request: Request, env: Env, id: string, slot: OwnerImageSlot): Promise<Response> {
+  requireMaster(request,env);
+  const c=await ownerCampaign(id,env), form=await request.formData(), raw=form.get("image");
+  if(!raw || typeof raw==="string") throw new HttpError(400,"Choose an image");
+  const file=raw as File;
+  if(file.size>5*1024*1024) throw new HttpError(413,"Image must be 5 MB or smaller");
+  if(!["image/jpeg","image/png","image/webp"].includes(file.type)) throw new HttpError(400,"Use JPG, PNG or WebP");
+  await dbRun(env.DB,"INSERT OR IGNORE INTO campaign_image_uploads (campaign_id,slot,upload_count) VALUES (?, ?, 0)",id,slot);
+  const reservation=await env.DB.prepare("UPDATE campaign_image_uploads SET upload_count=upload_count+1 WHERE campaign_id=? AND slot=? AND upload_count<?").bind(id,slot,OWNER_IMAGE_LIMIT).run();
+  if(reservation.meta.changes===0) throw new HttpError(403,"This image slot has reached its 3-upload limit.");
+  const cfg=OWNER_IMAGE_SLOTS[slot], oldKey=c[cfg.key] as string|null, ext=file.type==="image/jpeg"?"jpg":file.type.split("/")[1];
+  const key=`tenants/${c.tenant_id}/campaigns/${id}/${cfg.prefix}owner-${now()}.${ext}`;
+  try{
+    await env.IMAGES.put(key,await file.arrayBuffer(),{httpMetadata:{contentType:file.type,cacheControl:"public, max-age=31536000, immutable"}});
+    await dbRun(env.DB,`UPDATE campaigns SET ${cfg.key}=?, ${cfg.contentType}=?, updated_at=? WHERE id=?`,key,file.type,now(),id);
+  }catch(e){
+    await env.IMAGES.delete(key).catch(()=>{});
+    await dbRun(env.DB,"UPDATE campaign_image_uploads SET upload_count=MAX(0,upload_count-1) WHERE campaign_id=? AND slot=?",id,slot).catch(()=>{});
+    throw e;
+  }
+  if(oldKey) await env.IMAGES.delete(oldKey).catch(()=>{});
+  const updated=await ownerCampaign(id,env);
+  if(updated.type==="wish" && updated.status==="published") await publishStaticWish(env,updated);
+  return getOwnerCampaign(request,env,id);
+}
+export async function listOwnerRecipients(request: Request, env: Env, id: string): Promise<Response> {
+  requireMaster(request,env); const c=await ownerCampaign(id,env);
+  if(c.type!=="invitation") throw new HttpError(400,"Recipients are only available for invitations");
+  return json({recipients:await dbAll<Recipient>(env.DB,"SELECT * FROM recipients WHERE campaign_id=? ORDER BY created_at DESC",id)});
+}
+export async function addOwnerRecipients(request: Request, env: Env, id: string): Promise<Response> {
+  requireMaster(request,env); const c=await ownerCampaign(id,env);
+  if(c.type!=="invitation") throw new HttpError(400,"Recipients are only available for invitations");
+  const b=await bodyJson<{names?:string[];name?:string}>(request), names=(b.names??(b.name?[b.name]:[])).map(n=>n.trim()).filter(Boolean);
+  if(!names.length) throw new HttpError(400,"Enter at least one guest name");
+  const existing=await dbAll<{lower_name:string}>(env.DB,"SELECT LOWER(name) AS lower_name FROM recipients WHERE campaign_id=?",id);
+  const seen=new Set(existing.map(x=>x.lower_name)), add:string[]=[], skipped:string[]=[];
+  for(const n of names){if(seen.has(n.toLowerCase())) skipped.push(n); else {seen.add(n.toLowerCase());add.push(n);}}
+  for(let i=0;i<add.length;i+=25){
+    const chunk=add.slice(i,i+25), params:unknown[]=[];
+    for(const n of chunk) params.push(crypto.randomUUID(),id,n,generateToken(),now());
+    await dbRun(env.DB,`INSERT INTO recipients (id,campaign_id,name,token,created_at) VALUES ${chunk.map(()=>"(?,?,?,?,?)").join(",")}`,...params);
+  }
+  return json({added:add.length,skipped,recipients:await dbAll<Recipient>(env.DB,"SELECT * FROM recipients WHERE campaign_id=? ORDER BY created_at DESC",id)});
+}
+export async function updateOwnerRecipient(request: Request, env: Env, rid: string): Promise<Response> {
+  requireMaster(request,env); const b=await bodyJson<{status?:string}>(request);
+  if(b.status!=="active"&&b.status!=="disabled") throw new HttpError(400,"Invalid recipient status");
+  const r=await env.DB.prepare("UPDATE recipients SET status=? WHERE id=?").bind(b.status,rid).run();
+  if(!r.meta.changes) throw new HttpError(404,"Guest not found");
+  return json({ok:true});
+}
+export async function deleteOwnerRecipient(request: Request, env: Env, rid: string): Promise<Response> {
+  requireMaster(request,env); await dbRun(env.DB,"DELETE FROM recipients WHERE id=?",rid); return json({ok:true});
+}
+export async function regenerateOwnerRecipient(request: Request, env: Env, rid: string): Promise<Response> {
+  requireMaster(request,env); const token=generateToken();
+  const r=await env.DB.prepare("UPDATE recipients SET token=? WHERE id=?").bind(token,rid).run();
+  if(!r.meta.changes) throw new HttpError(404,"Guest not found");
+  return json({token});
+}
 
 // Template content is stored independently by template and language.
 const SUPPORTED_TEMPLATE_LANGUAGES = ["en", "si", "ta"] as const;
