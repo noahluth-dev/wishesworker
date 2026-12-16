@@ -229,7 +229,8 @@ export async function uploadOwnerWishImage(request: Request, env: Env, id: strin
   await dbRun(env.DB,"UPDATE campaigns SET image_key=?, image_content_type=?, updated_at=? WHERE id=?",key,file.type,now(),id);
   return json({ok:true});
 }
-\nexport async function publishOwnerWish(request: Request, env: Env, id: string): Promise<Response> {
+
+export async function publishOwnerWish(request: Request, env: Env, id: string): Promise<Response> {
   requireMaster(request, env);
   const campaign=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id = ? AND type = 'wish'",id);
   if(!campaign) throw new HttpError(404,"Wish not found");
@@ -256,7 +257,8 @@ export async function unpublishOwnerWish(request: Request, env: Env, id: string)
   return json({ok:true});
 }
 
-\n// Template content is stored independently by template and language.
+
+// Template content is stored independently by template and language.
 const SUPPORTED_TEMPLATE_LANGUAGES = ["en", "si", "ta"] as const;
 function normalizeTemplateContent(value: unknown): Record<string, Record<string, Record<string, string>>> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
