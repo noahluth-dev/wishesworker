@@ -256,14 +256,12 @@ export async function publishOwnerWish(request: Request, env: Env, id: string): 
 
 export async function unpublishOwnerWish(request: Request, env: Env, id: string): Promise<Response> {
   requireMaster(request, env);
-  const campaign=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id = ? AND type='wish'",id);
-  if(!campaign) throw new HttpError(404,"Wish not found");
+  const campaign=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id = ?",id);
+  if(!campaign) throw new HttpError(404,"Campaign not found");
   await dbRun(env.DB,"UPDATE campaigns SET status='draft', updated_at=? WHERE id=?",now(),id);
-  await deleteStaticWish(env,campaign.shared_token);
+  if(campaign.type==="wish") await deleteStaticWish(env,campaign.shared_token);
   return json({ok:true});
 }
-
-
 
 /* Owner campaign operations mirror the customer portal, but are authorized by
    the master secret and always resolve the tenant from the selected campaign. */
