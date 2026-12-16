@@ -21,7 +21,7 @@ interface StaticExperienceData {
   rsvpState: { submitted: false };
   token: string;
   watermark: boolean;
-  siteContent: { en: Record<string, string>; si: Record<string, string> } | null;
+  siteContent: { templates: Record<string, Record<string, Record<string, string>>> } | null;
   siteContentUrl: string;
 }
 
@@ -84,7 +84,13 @@ export async function publishStaticWish(env: Env, campaign: Campaign): Promise<s
   const { plan } = await getTenantPlan(env.DB, campaign.tenant_id);
   const contentRow = await env.DB.prepare("SELECT content_json FROM site_content WHERE id = 1").first<{ content_json: string }>();
   let siteContent: StaticExperienceData["siteContent"] = null;
-  if (contentRow?.content_json) { try { siteContent = JSON.parse(contentRow.content_json); } catch { console.error("Invalid site content JSON; publishing with built-in defaults."); } }
+  if (contentRow?.content_json) {
+    try {
+      const parsed = JSON.parse(contentRow.content_json);
+      if (parsed?.templates) siteContent = { templates: parsed.templates };
+      else siteContent = { templates: { christmas: { en: parsed.en ?? {}, si: parsed.si ?? {}, ta: {} } } };
+    } catch { console.error("Invalid template content JSON; publishing with built-in defaults."); }
+  }
   const data: StaticExperienceData = {
     campaignId: campaign.id,
     type: "wish",
