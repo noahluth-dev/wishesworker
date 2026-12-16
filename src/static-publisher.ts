@@ -4,6 +4,8 @@ import { getTenantPlan } from "./lib";
 interface StaticExperienceData {
   campaignId: string;
   type: "wish";
+  occasion: "christmas" | "new_year";
+  audience: "personal" | "business";
   isPreview: false;
   senderName: string;
   revealMessage: string;
@@ -86,6 +88,8 @@ export async function publishStaticWish(env: Env, campaign: Campaign): Promise<s
   const data: StaticExperienceData = {
     campaignId: campaign.id,
     type: "wish",
+    occasion: campaign.occasion ?? "christmas",
+    audience: campaign.audience ?? "personal",
     isPreview: false,
     senderName: campaign.sender_name,
     revealMessage: campaign.reveal_message,
