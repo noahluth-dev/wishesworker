@@ -169,6 +169,95 @@ export async function updateTenantPlan(
   );
   return json({ ok: true, plan: planId });
 }
+
+/* Owner-operated wish management. All operations are scoped by a validated tenant slug
+   and protected by the existing master secret. */
+export async function listOwnerWishes(request: Request, env: Env): Promise<Response> {
+  requireMaster(request, env);
+  const wishes = await dbAll<any>(env.DB,
+    `SELECT c.id, c.name, c.status, c.sender_name, c.occasion, c.template_id, c.audience,
+      c.created_at, c.updated_at, c.shared_token, t.slug AS tenant_slug, t.customer_name
+     FROM campaigns c JOIN tenants t ON t.id = c.tenant_id
+     WHERE c.type = 'wish' ORDER BY c.created_at DESC LIMIT 250`);
+  return json({ wishes: wishes.map((w) => ({
+    ...w,
+    publicUrl: w.status === "published" && w.shared_token && env.R2_PUBLIC_URL
+      ? `${env.R2_PUBLIC_URL.replace(/\/$/, "")}/w/${encodeURIComponent(w.shared_token)}/index.html` : null
+  })) });
+}
+
+export async function createOwnerWish(request: Request, env: Env): Promise<Response> {
+  requireMaster(request, env);
+  const body = await bodyJson<{
+    tenantSlug?: string; name?: string; senderName?: string; occasion?: string;
+    templateId?: string; audience?: string; revealMessageEn?: string; revealMessageSi?: string;
+    revealMessageTa?: string;
+  }>(request);
+  const slug = (body.tenantSlug ?? "").trim().toLowerCase();
+  const tenant = await dbFirst<{id:string;slug:string}>(env.DB,
+    "SELECT id, slug FROM tenants WHERE slug = ? AND status = 'active'", slug);
+  if (!tenant) throw new HttpError(404, "Active customer account not found");
+  const name=(body.name??"").trim(), sender=(body.senderName??"").trim();
+  const en=(body.revealMessageEn??"").trim(), si=(body.revealMessageSi??"").trim();
+  if (!name || !sender || !en || !si) throw new HttpError(400,"Wish name, sender, English and Sinhala messages are required");
+  const occasion=body.occasion === "new_year" ? "new_year" : "christmas";
+  const templateId=typeof body.templateId==="string" && /^[a-z0-9_-]{2,40}$/.test(body.templateId) ? body.templateId : occasion;
+  const id=crypto.randomUUID(), ts=now(), previewToken=generateToken();
+  await dbRun(env.DB,
+    `INSERT INTO campaigns (id,tenant_id,type,name,status,sender_name,reveal_message,reveal_message_en,reveal_message_si,
+      occasion,template_id,audience,event_title,event_description,event_date,event_time,event_location,rsvp_enabled,
+      shared_token,preview_token,created_at,updated_at)
+     VALUES (?,?,'wish',?,'draft',?,?,?,?,?,?,?,NULL,NULL,NULL,NULL,NULL,0,NULL,?,?,?)`,
+    id,tenant.id,name,sender,en,en,si,occasion,templateId,body.audience==="business"?"business":"personal",previewToken,ts,ts);
+  const campaign=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id = ?",id);
+  return json({campaign,tenantSlug:tenant.slug});
+}
+
+
+export async function uploadOwnerWishImage(request: Request, env: Env, id: string): Promise<Response> {
+  requireMaster(request, env);
+  const campaign=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id=? AND type='wish'",id);
+  if(!campaign) throw new HttpError(404,"Wish not found");
+  const form=await request.formData(), raw=form.get("image");
+  if(!raw || typeof raw==="string") throw new HttpError(400,"Choose an image");
+  const file=raw as File;
+  if(file.size>5*1024*1024) throw new HttpError(413,"Image must be 5 MB or smaller");
+  if(!["image/jpeg","image/png","image/webp"].includes(file.type)) throw new HttpError(400,"Use JPG, PNG or WebP");
+  const key=`tenants/${campaign.tenant_id}/campaigns/${id}/${now()}-owner.${file.type==="image/jpeg"?"jpg":file.type.split("/")[1]}`;
+  await env.IMAGES.put(key,await file.arrayBuffer(),{httpMetadata:{contentType:file.type,cacheControl:"public, max-age=31536000, immutable"}});
+  if(campaign.image_key) await env.IMAGES.delete(campaign.image_key).catch(()=>{});
+  await dbRun(env.DB,"UPDATE campaigns SET image_key=?, image_content_type=?, updated_at=? WHERE id=?",key,file.type,now(),id);
+  return json({ok:true});
+}
+
+export async function publishOwnerWish(request: Request, env: Env, id: string): Promise<Response> {
+  requireMaster(request, env);
+  const campaign=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id = ? AND type = 'wish'",id);
+  if(!campaign) throw new HttpError(404,"Wish not found");
+  if(!campaign.image_key) throw new HttpError(400,"Upload a scratch/reveal image before publishing");
+  if(!env.R2_PUBLIC_URL || !env.APP_BUNDLE_URL) throw new HttpError(503,"Static publishing is not configured");
+  const token=campaign.shared_token || generateToken();
+  await dbRun(env.DB,"UPDATE campaigns SET status='published', shared_token=?, updated_at=? WHERE id=?",token,now(),id);
+  const updated=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id=?",id);
+  try {
+    const publicUrl=await publishStaticWish(env,updated!);
+    return json({publicUrl,campaign:updated});
+  } catch(error) {
+    await dbRun(env.DB,"UPDATE campaigns SET status='draft', shared_token=? WHERE id=?",campaign.shared_token,id);
+    throw error;
+  }
+}
+
+export async function unpublishOwnerWish(request: Request, env: Env, id: string): Promise<Response> {
+  requireMaster(request, env);
+  const campaign=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id = ? AND type='wish'",id);
+  if(!campaign) throw new HttpError(404,"Wish not found");
+  await dbRun(env.DB,"UPDATE campaigns SET status='draft', updated_at=? WHERE id=?",now(),id);
+  await deleteStaticWish(env,campaign.shared_token);
+  return json({ok:true});
+}
+
+
 // Template content is stored independently by template and language.
 const SUPPORTED_TEMPLATE_LANGUAGES = ["en", "si", "ta"] as const;
 function normalizeTemplateContent(value: unknown): Record<string, Record<string, Record<string, string>>> {

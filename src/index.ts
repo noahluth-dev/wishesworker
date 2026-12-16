@@ -28,7 +28,12 @@ import {
   resetTenantPassword,
   updateTenantPlan,
   getSiteContent,
-  putSiteContent
+  putSiteContent,
+  listOwnerWishes,
+  createOwnerWish,
+  uploadOwnerWishImage,
+  publishOwnerWish,
+  unpublishOwnerWish
 } from "./master";
 
 export default {
@@ -127,6 +132,14 @@ export default {
       if (parts[0] === "api" && parts[1] === "master") {
         const action = parts[2];
         if (action === "provision" && method === "POST") return await postProvision(request, env);
+        if (action === "wishes") {
+          if (method === "GET") return await listOwnerWishes(request, env);
+          if (method === "POST") return await createOwnerWish(request, env);
+          if (parts[3] && parts[4] === "image" && method === "POST") return await uploadOwnerWishImage(request, env, parts[3]);
+          if (parts[3] && parts[4] === "publish" && method === "POST") return await publishOwnerWish(request, env, parts[3]);
+          if (parts[3] && parts[4] === "unpublish" && method === "POST") return await unpublishOwnerWish(request, env, parts[3]);
+        }
+
         if (action === "site-content" && method === "GET") return await getSiteContent(request, env);
         if (action === "site-content" && method === "PUT") return await putSiteContent(request, env);
         if (action === "tenants") {
