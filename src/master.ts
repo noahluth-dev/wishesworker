@@ -207,7 +207,7 @@ export async function getSiteContent(request: Request, env: Env): Promise<Respon
     catch { throw new HttpError(500, "Stored template content is invalid JSON"); }
   }
   // Legacy { en, si } content is exposed as the Christmas template until migrated.
-  let templates = normalizeTemplateContent(stored);
+  let templates = stored && typeof stored === "object" && "templates" in (stored as object) ? normalizeTemplateContent(stored) : {};
   if (stored && typeof stored === "object" && !("templates" in (stored as object))) {
     const legacy = stored as Record<string, unknown>;
     if (legacy.en || legacy.si) {
@@ -252,7 +252,7 @@ export async function putSiteContent(request: Request, env: Env): Promise<Respon
   if (row?.content_json) {
     try { existing = JSON.parse(row.content_json); } catch { existing = {}; }
   }
-  const templates = normalizeTemplateContent(existing);
+  const templates = "templates" in existing ? normalizeTemplateContent(existing) : {};
   // Preserve the pre-template global editor data as Christmas during the first save.
   if (!("templates" in existing) && (existing.en || existing.si)) {
     const christmas = templates.christmas || (templates.christmas = {});
