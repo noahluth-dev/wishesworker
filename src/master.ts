@@ -308,7 +308,10 @@ export async function createOwnerCampaign(request: Request, env: Env): Promise<R
   const name=String(b.name||"").trim(), sender=String(b.senderName||"").trim();
   const en=String(b.revealMessageEn ?? b.revealMessage ?? "").trim();
   const si=String(b.revealMessageSi ?? b.revealMessage ?? "").trim();
-  const legacy=String(b.revealMessage ?? en ?? si).trim();
+  const legacyMessage=String(b.revealMessage ?? "").trim();
+  // Wishes use the bilingual fields; the legacy revealMessage field may be present but empty.
+  // Invitations continue to require their single message field.
+  const legacy=b.type==="wish" ? (legacyMessage || en || si) : legacyMessage;
   if(!name || !sender || !legacy) throw new HttpError(400,"Campaign name, sender and message are required");
   if(b.type==="wish" && (!en || !si)) throw new HttpError(400,"English and Sinhala messages are required for wishes");
   const occasion=b.occasion==="new_year"?"new_year":"christmas";
