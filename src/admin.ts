@@ -142,6 +142,8 @@ export async function createCampaign(request: Request, env: Env): Promise<Respon
   }
   const body = await bodyJson<{
     type?: "wish" | "invitation";
+    occasion?: "christmas" | "new_year";
+    audience?: "personal" | "business";
     name?: string;
     senderName?: string;
     revealMessage?: string;
@@ -176,10 +178,10 @@ export async function createCampaign(request: Request, env: Env): Promise<Respon
     env.DB,
     `INSERT INTO campaigns (
       id, tenant_id, type, name, status, sender_name, reveal_message,
-      reveal_message_en, reveal_message_si,
+      reveal_message_en, reveal_message_si, occasion, audience,
       event_title, event_description, event_date, event_time, event_location,
       rsvp_enabled, shared_token, preview_token, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     tenantId,
     body.type,
@@ -188,6 +190,8 @@ export async function createCampaign(request: Request, env: Env): Promise<Respon
     revealMessage,
     body.type === "wish" ? revealMessageEn : null,
     body.type === "wish" ? revealMessageSi : null,
+    body.type === "wish" && body.occasion === "new_year" ? "new_year" : "christmas",
+    body.type === "wish" && body.audience === "business" ? "business" : "personal",
     body.eventTitle ?? null,
     body.eventDescription ?? null,
     body.eventDate ?? null,
@@ -254,6 +258,10 @@ export async function updateCampaign(
   };
   setField("name", typeof body.name === "string" ? body.name.trim() : undefined);
   setField("sender_name", typeof body.senderName === "string" ? body.senderName.trim() : undefined);
+  if (existing.type === "wish") {
+    if (body.occasion === "christmas" || body.occasion === "new_year") setField("occasion", body.occasion);
+    if (body.audience === "personal" || body.audience === "business") setField("audience", body.audience);
+  }
   const legacyMessage = typeof body.revealMessage === "string" ? body.revealMessage.trim() : undefined;
   const englishMessage = typeof body.revealMessageEn === "string" ? body.revealMessageEn.trim() : undefined;
   const sinhalaMessage = typeof body.revealMessageSi === "string" ? body.revealMessageSi.trim() : undefined;
