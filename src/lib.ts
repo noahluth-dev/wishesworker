@@ -24,6 +24,8 @@ export interface Campaign {
   id: string;
   tenant_id: string;
   type: "wish" | "invitation";
+  occasion: "christmas" | "new_year";
+  audience: "personal" | "business";
   name: string;
   status: "draft" | "published";
   sender_name: string;

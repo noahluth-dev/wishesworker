@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS campaigns (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
   type TEXT NOT NULL CHECK (type IN ('wish', 'invitation')),
+  occasion TEXT NOT NULL DEFAULT 'christmas' CHECK (occasion IN ('christmas', 'new_year')),
+  audience TEXT NOT NULL DEFAULT 'personal' CHECK (audience IN ('personal', 'business')),
   name TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published')),
   sender_name TEXT NOT NULL,
