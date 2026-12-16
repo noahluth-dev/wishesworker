@@ -282,7 +282,7 @@ export async function putSiteContent(request: Request, env: Env): Promise<Respon
   // Re-publish only wishes using this template. The public URL/token and all customer assets remain unchanged.
   const publishedWishes = await dbAll<Campaign>(
     env.DB,
-    "SELECT * FROM campaigns WHERE type = 'wish' AND status = 'published' AND shared_token IS NOT NULL AND occasion = ?",
+    "SELECT * FROM campaigns WHERE type = 'wish' AND status = 'published' AND shared_token IS NOT NULL AND COALESCE(template_id, occasion) = ?",
     templateId,
   );
   let republished = 0;
