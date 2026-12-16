@@ -238,15 +238,15 @@ export async function uploadOwnerWishImage(request: Request, env: Env, id: strin
 
 export async function publishOwnerWish(request: Request, env: Env, id: string): Promise<Response> {
   requireMaster(request, env);
-  const campaign=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id = ? AND type = 'wish'",id);
-  if(!campaign) throw new HttpError(404,"Wish not found");
-  if(!campaign.image_key) throw new HttpError(400,"Upload a scratch/reveal image before publishing");
-  if(!env.R2_PUBLIC_URL || !env.APP_BUNDLE_URL) throw new HttpError(503,"Static publishing is not configured");
-  const token=campaign.shared_token || generateToken();
+  const campaign=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id = ? AND (type='wish' OR type='invitation')",id);
+  if(!campaign) throw new HttpError(404,"Campaign not found");
+  if(!campaign.image_key) throw new HttpError(400,"Upload the main reveal image before publishing");
+  if(campaign.type==="wish" && (!env.R2_PUBLIC_URL || !env.APP_BUNDLE_URL)) throw new HttpError(503,"Static publishing is not configured");
+  const token=campaign.type==="wish" ? (campaign.shared_token || generateToken()) : campaign.shared_token;
   await dbRun(env.DB,"UPDATE campaigns SET status='published', shared_token=?, updated_at=? WHERE id=?",token,now(),id);
   const updated=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id=?",id);
   try {
-    const publicUrl=await publishStaticWish(env,updated!);
+    const publicUrl=updated?.type==="wish" ? await publishStaticWish(env,updated!) : null;
     return json({publicUrl,campaign:updated});
   } catch(error) {
     await dbRun(env.DB,"UPDATE campaigns SET status='draft', shared_token=? WHERE id=?",campaign.shared_token,id);
