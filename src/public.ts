@@ -93,6 +93,8 @@ function shapeExperience(
   return {
     campaignId: campaign.id,
     type: campaign.type,
+    occasion: campaign.occasion ?? "christmas",
+    audience: campaign.audience ?? "personal",
     isPreview,
     senderName: campaign.sender_name,
     revealMessage: campaign.reveal_message,
