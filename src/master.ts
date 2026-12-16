@@ -213,7 +213,23 @@ export async function createOwnerWish(request: Request, env: Env): Promise<Respo
   return json({campaign,tenantSlug:tenant.slug});
 }
 
-export async function publishOwnerWish(request: Request, env: Env, id: string): Promise<Response> {
+
+export async function uploadOwnerWishImage(request: Request, env: Env, id: string): Promise<Response> {
+  requireMaster(request, env);
+  const campaign=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id=? AND type='wish'",id);
+  if(!campaign) throw new HttpError(404,"Wish not found");
+  const form=await request.formData(), raw=form.get("image");
+  if(!raw || typeof raw==="string") throw new HttpError(400,"Choose an image");
+  const file=raw as File;
+  if(file.size>5*1024*1024) throw new HttpError(413,"Image must be 5 MB or smaller");
+  if(!["image/jpeg","image/png","image/webp"].includes(file.type)) throw new HttpError(400,"Use JPG, PNG or WebP");
+  const key=`tenants/${campaign.tenant_id}/campaigns/${id}/${now()}-owner.${file.type==="image/jpeg"?"jpg":file.type.split("/")[1]}`;
+  await env.IMAGES.put(key,await file.arrayBuffer(),{httpMetadata:{contentType:file.type,cacheControl:"public, max-age=31536000, immutable"}});
+  if(campaign.image_key) await env.IMAGES.delete(campaign.image_key).catch(()=>{});
+  await dbRun(env.DB,"UPDATE campaigns SET image_key=?, image_content_type=?, updated_at=? WHERE id=?",key,file.type,now(),id);
+  return json({ok:true});
+}
+\nexport async function publishOwnerWish(request: Request, env: Env, id: string): Promise<Response> {
   requireMaster(request, env);
   const campaign=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id = ? AND type = 'wish'",id);
   if(!campaign) throw new HttpError(404,"Wish not found");
