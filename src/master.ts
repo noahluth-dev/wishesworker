@@ -171,16 +171,14 @@ export async function updateTenantPlan(
 }
 // Template content is stored independently by template and language.
 const SUPPORTED_TEMPLATE_LANGUAGES = ["en", "si", "ta"] as const;
-const TEMPLATE_IDS = ["christmas", "new_year"] as const;
-
 function normalizeTemplateContent(value: unknown): Record<string, Record<string, Record<string, string>>> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const input = value as Record<string, unknown>;
   const templates = (input.templates && typeof input.templates === "object" && !Array.isArray(input.templates)
     ? input.templates : input) as Record<string, unknown>;
   const output: Record<string, Record<string, Record<string, string>>> = {};
-  for (const templateId of TEMPLATE_IDS) {
-    const template = templates[templateId];
+  for (const [templateId, template] of Object.entries(templates)) {
+    if (!/^[a-z0-9_-]{2,40}$/.test(templateId)) continue;
     if (!template || typeof template !== "object" || Array.isArray(template)) continue;
     const languages = template as Record<string, unknown>;
     output[templateId] = {};
@@ -255,6 +253,18 @@ export async function putSiteContent(request: Request, env: Env): Promise<Respon
     try { existing = JSON.parse(row.content_json); } catch { existing = {}; }
   }
   const templates = normalizeTemplateContent(existing);
+  // Preserve the pre-template global editor data as Christmas during the first save.
+  if (!("templates" in existing) && (existing.en || existing.si)) {
+    const christmas = templates.christmas || (templates.christmas = {});
+    for (const lang of ["en", "si", "ta"] as const) {
+      const legacyEntries = existing[lang];
+      if (legacyEntries && typeof legacyEntries === "object" && !Array.isArray(legacyEntries)) {
+        christmas[lang] = Object.fromEntries(
+          Object.entries(legacyEntries as Record<string, unknown>).filter(([, value]) => typeof value === "string").map(([key, value]) => [key, String(value)])
+        );
+      }
+    }
+  }
   templates[templateId] = Object.fromEntries(
     SUPPORTED_TEMPLATE_LANGUAGES.map((lang) => [lang, content[lang] as Record<string, string>]),
   );
