@@ -257,8 +257,7 @@ export async function listOwnerWishes(request: Request, env: Env): Promise<Respo
      WHERE c.type = 'wish' ORDER BY c.created_at DESC LIMIT 250`);
   return json({ wishes: wishes.map((w) => ({
     ...w,
-    publicUrl: w.status === "published" && w.shared_token && env.R2_PUBLIC_URL
-      ? `${env.R2_PUBLIC_URL.replace(/\/$/, "")}/w/${encodeURIComponent(w.shared_token)}/index.html` : null
+    publicUrl: w.status === "published" && w.shared_token ? staticWishUrl(env, w.shared_token) : null
   })) });
 }
 
