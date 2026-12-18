@@ -27,15 +27,13 @@ interface StaticExperienceData {
 }
 
 function publicBase(env: Env): string {
-  const base = env.R2_PUBLIC_URL?.trim().replace(/\/$/, "");
-  if (!base) {
-    throw new Error("R2_PUBLIC_URL must be configured with the public R2 custom-domain URL before publishing wishes.");
-  }
+  const base = env.PUBLIC_IMAGES_URL?.trim().replace(/\/$/, "");
+  if (!base) throw new Error("PUBLIC_IMAGES_URL must be configured with the R2 custom-domain URL before publishing wishes.");
   return base;
 }
 
 export function staticWishUrl(env: Env, token: string): string | null {
-  const base = env.R2_PUBLIC_URL?.trim().replace(/\/$/, "");
+  const base = env.PUBLIC_IMAGES_URL?.trim().replace(/\/$/, "");
   return base ? `${base}/w/${encodeURIComponent(token)}/index.html` : null;
 }
 
@@ -46,7 +44,7 @@ async function publishImage(env: Env, key: string | null): Promise<string | null
   if (!env.PUBLIC_IMAGES_URL) throw new Error("PUBLIC_IMAGES_URL must be configured for published images.");
   const source = await env.PRIVATE_IMAGES.get(key);
   if (!source) throw new Error(`Private campaign image is missing: ${key}`);
-  await env.PUBLIC_IMAGES.put(assetKey(key), source.body, {
+  await env.IMAGES.put(assetKey(key), source.body, {
     httpMetadata: {
       contentType: source.httpMetadata?.contentType ?? "application/octet-stream",
       cacheControl: "public, max-age=31536000, immutable",
@@ -56,7 +54,7 @@ async function publishImage(env: Env, key: string | null): Promise<string | null
 }
 
 export async function deletePublishedImage(env: Env, key: string | null): Promise<void> {
-  if (key) await env.PUBLIC_IMAGES.delete(assetKey(key)).catch(() => undefined);
+  if (key) await env.IMAGES.delete(assetKey(key)).catch(() => undefined);
 }
 
 export async function deletePublishedCampaignImages(env: Env, campaign: Campaign): Promise<void> {
