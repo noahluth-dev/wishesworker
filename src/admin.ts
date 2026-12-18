@@ -322,15 +322,19 @@ export async function deleteCampaign(
   if (!existing) throw new HttpError(404, "Campaign not found");
   if (existing.image_key) {
     await env.PRIVATE_IMAGES.delete(existing.image_key).catch(() => { });
+    await env.IMAGES.delete(existing.image_key).catch(() => { });
   }
   if (existing.theme_image_key) {
     await env.PRIVATE_IMAGES.delete(existing.theme_image_key).catch(() => { });
+    await env.IMAGES.delete(existing.theme_image_key).catch(() => { });
   }
   if (existing.gift_image_key) {                                     // NEW
-    await env.PRIVATE_IMAGES.delete(existing.gift_image_key).catch(() => { }); // NEW
+    await env.PRIVATE_IMAGES.delete(existing.gift_image_key).catch(() => { });
+    await env.IMAGES.delete(existing.gift_image_key).catch(() => { }); // legacy cleanup
   }                                                                  // NEW
   if (existing.scene_image_key) {                                    // NEW
-    await env.PRIVATE_IMAGES.delete(existing.scene_image_key).catch(() => { }); // NEW
+    await env.PRIVATE_IMAGES.delete(existing.scene_image_key).catch(() => { });
+    await env.IMAGES.delete(existing.scene_image_key).catch(() => { }); // legacy cleanup
   }
   if (existing.type === "wish") await deleteStaticWish(env, existing.shared_token, existing).catch(() => { });
   await dbRun(env.DB, "DELETE FROM campaigns WHERE id = ? AND tenant_id = ?", campaignId, tenantId);
@@ -487,7 +491,10 @@ async function uploadCampaignSlot(request: Request, env: Env, campaignId: string
     throw error;
   }
 
-  if (oldKey) await env.PRIVATE_IMAGES.delete(oldKey).catch(() => {});
+  if (oldKey) {
+    await env.PRIVATE_IMAGES.delete(oldKey).catch(() => {});
+    await env.IMAGES.delete(oldKey).catch(() => {});
+  }
   const updated = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
   if (updated?.type === "wish" && updated.status === "published") await publishStaticWish(env, updated);
   const usage = await imageUploadUsage(env, campaignId);
