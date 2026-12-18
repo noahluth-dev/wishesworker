@@ -422,6 +422,8 @@ export async function updateOwnerCampaign(request: Request, env: Env, id: string
     eventDescription:"event_description",eventDate:"event_date",eventTime:"event_time",eventLocation:"event_location"};
   const sets:string[]=[], values:unknown[]=[];
   for(const [key,col] of Object.entries(columns)) if(typeof b[key]==="string"){sets.push(col+" = ?");values.push((b[key] as string).trim());}
+  if(b.defaultLanguage==="en"||b.defaultLanguage==="si"||b.defaultLanguage==="ta"){sets.push("default_language=?");values.push(b.defaultLanguage);}
+  if(typeof b.experienceContent==="object" && b.experienceContent !== null && !Array.isArray(b.experienceContent)){const serialized=JSON.stringify(b.experienceContent);if(serialized.length>150000) throw new HttpError(413,"Campaign experience content is too large");sets.push("experience_content_json=?");values.push(serialized);}
   if(old.type==="wish"){
     if(b.occasion==="christmas"||b.occasion==="new_year"){sets.push("occasion=?");values.push(b.occasion);}
     if(typeof b.templateId==="string" && /^[a-z0-9_-]{2,40}$/.test(b.templateId)){sets.push("template_id=?");values.push(b.templateId);}
