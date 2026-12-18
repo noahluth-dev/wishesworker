@@ -18,11 +18,14 @@ SET experience_content_json = (
         )
       ))
     WHEN json_valid(sc.content_json) THEN
-      json_object('templates', json_object('christmas', json_object(
-        'en', COALESCE(json_extract(sc.content_json, '$.en'), json('{}')),
-        'si', COALESCE(json_extract(sc.content_json, '$.si'), json('{}')),
-        'ta', json('{}')
-      )))
+      json_object('templates', json_object(
+        COALESCE(c.template_id, c.occasion, 'christmas'),
+        json_object(
+          'en', COALESCE(json_extract(sc.content_json, '$.en'), json('{}')),
+          'si', COALESCE(json_extract(sc.content_json, '$.si'), json('{}')),
+          'ta', json('{}')
+        )
+      ))
     ELSE NULL
   END
   FROM site_content sc WHERE sc.id = 1
