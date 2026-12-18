@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS campaigns (
   occasion TEXT NOT NULL DEFAULT 'christmas' CHECK (occasion IN ('christmas', 'new_year')),
   template_id TEXT NOT NULL DEFAULT 'christmas',
   audience TEXT NOT NULL DEFAULT 'personal' CHECK (audience IN ('personal', 'business')),
+  presentation_mode TEXT NOT NULL DEFAULT 'full' CHECK (presentation_mode IN ('full', 'minimal')),
   name TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published')),
   sender_name TEXT NOT NULL,
