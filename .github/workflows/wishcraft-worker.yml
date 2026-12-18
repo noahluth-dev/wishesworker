@@ -66,7 +66,6 @@ jobs:
             echo "Missing R2_PUBLIC_URL or APP_BUNDLE_URL repository variables."
             exit 1
           fi
-          npx wrangler d1 migrations apply wishcraft --remote
           npx wrangler deploy \
             --var "R2_PUBLIC_URL:$R2_PUBLIC_URL" \
             --var "APP_BUNDLE_URL:$APP_BUNDLE_URL" --keep-vars
