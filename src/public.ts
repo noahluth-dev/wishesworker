@@ -94,6 +94,7 @@ function shapeExperience(
     campaignId: campaign.id,
     type: campaign.type,
     occasion: campaign.occasion ?? "christmas",
+    templateId: campaign.template_id ?? campaign.occasion ?? "christmas",
     audience: campaign.audience ?? "personal",
     presentationMode: campaign.type === "wish" && campaign.presentation_mode === "minimal" ? "minimal" : "full",
     defaultLanguage: campaign.default_language === "en" || campaign.default_language === "ta" ? campaign.default_language : "si",
