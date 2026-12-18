@@ -94,8 +94,10 @@ function shapeExperience(
     campaignId: campaign.id,
     type: campaign.type,
     occasion: campaign.occasion ?? "christmas",
+    templateId: campaign.template_id ?? campaign.occasion ?? "christmas",
     audience: campaign.audience ?? "personal",
     presentationMode: campaign.type === "wish" && campaign.presentation_mode === "minimal" ? "minimal" : "full",
+    defaultLanguage: campaign.default_language === "en" || campaign.default_language === "ta" ? campaign.default_language : "si",
     isPreview,
     senderName: campaign.sender_name,
     revealMessage: campaign.reveal_message,
@@ -152,10 +154,9 @@ export async function postExperience(
   );
 
   const response = shapeExperience(env, request, lookup, token, plan) as Record<string, unknown>;
-  const contentRow = await dbFirst<{ content_json: string }>(env.DB, "SELECT content_json FROM site_content WHERE id = 1");
-  if (contentRow?.content_json) {
-    try { response.siteContent = JSON.parse(contentRow.content_json); }
-    catch { console.error("Invalid site content JSON; serving experience without custom copy."); }
+  if (lookup.campaign.experience_content_json) {
+    try { response.siteContent = JSON.parse(lookup.campaign.experience_content_json); }
+    catch { console.error("Invalid campaign experience content JSON; serving built-in copy."); }
   }
   return json(response);
 }

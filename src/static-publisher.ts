@@ -8,6 +8,7 @@ interface StaticExperienceData {
   templateId: string;
   audience: "personal" | "business";
   presentationMode: "full" | "minimal";
+  defaultLanguage: "en" | "si" | "ta";
   isPreview: false;
   senderName: string;
   revealMessage: string;
@@ -24,7 +25,7 @@ interface StaticExperienceData {
   token: string;
   watermark: boolean;
   siteContent: { templates: Record<string, Record<string, Record<string, string>>> } | null;
-  siteContentUrl: string;
+
 }
 
 function publicBase(env: Env): string {
@@ -103,14 +104,10 @@ export async function publishStaticWish(env: Env, campaign: Campaign): Promise<s
     throw new Error("APP_BUNDLE_URL must point to the hosted Wishcraft app bundle directory containing app.js and app.css.");
   }
   const { plan } = await getTenantPlan(env.DB, campaign.tenant_id);
-  const contentRow = await env.DB.prepare("SELECT content_json FROM site_content WHERE id = 1").first<{ content_json: string }>();
   let siteContent: StaticExperienceData["siteContent"] = null;
-  if (contentRow?.content_json) {
-    try {
-      const parsed = JSON.parse(contentRow.content_json);
-      if (parsed?.templates) siteContent = { templates: parsed.templates };
-      else siteContent = { templates: { christmas: { en: parsed.en ?? {}, si: parsed.si ?? {}, ta: {} } } };
-    } catch { console.error("Invalid template content JSON; publishing with built-in defaults."); }
+  if (campaign.experience_content_json) {
+    try { siteContent = JSON.parse(campaign.experience_content_json); }
+    catch { console.error("Invalid campaign experience content JSON; publishing with built-in defaults."); }
   }
   const data: StaticExperienceData = {
     campaignId: campaign.id,
@@ -119,6 +116,7 @@ export async function publishStaticWish(env: Env, campaign: Campaign): Promise<s
     templateId: campaign.template_id ?? campaign.occasion ?? "christmas",
     audience: campaign.audience ?? "personal",
     presentationMode: campaign.presentation_mode === "minimal" ? "minimal" : "full",
+    defaultLanguage: campaign.default_language === "en" || campaign.default_language === "ta" ? campaign.default_language : "si",
     isPreview: false,
     senderName: campaign.sender_name,
     revealMessage: campaign.reveal_message,
@@ -135,7 +133,6 @@ export async function publishStaticWish(env: Env, campaign: Campaign): Promise<s
     token: campaign.shared_token,
     watermark: plan.watermark,
     siteContent,
-    siteContentUrl: `${publicBase(env)}/site-content/current.json`,
   };
   const key = `w/${campaign.shared_token}/index.html`;
   await env.IMAGES.put(key, renderHtml(appBundleUrl, data), {

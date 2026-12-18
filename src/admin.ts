@@ -122,6 +122,25 @@ export async function listCampaigns(request: Request, env: Env): Promise<Respons
   });
 }
 
+async function snapshotExperienceContent(env: Env, templateId: string): Promise<string | null> {
+  const row = await dbFirst<{ content_json: string }>(env.DB, "SELECT content_json FROM site_content WHERE id = 1");
+  if (!row?.content_json) return null;
+  try {
+    const parsed = JSON.parse(row.content_json);
+    const templates = parsed?.templates && typeof parsed.templates === "object"
+      ? parsed.templates
+      : { christmas: { en: parsed?.en ?? {}, si: parsed?.si ?? {}, ta: {} } };
+    const selected = templates[templateId] && typeof templates[templateId] === "object" ? templates[templateId] : {};
+    return JSON.stringify({ templates: { [templateId]: {
+      en: selected.en && typeof selected.en === "object" ? selected.en : {},
+      si: selected.si && typeof selected.si === "object" ? selected.si : {},
+      ta: selected.ta && typeof selected.ta === "object" ? selected.ta : {},
+    } } });
+  } catch {
+    return null;
+  }
+}
+
 // POST /api/admin/campaigns
 export async function createCampaign(request: Request, env: Env): Promise<Response> {
   const { tenantId } = await requireAuth(request, env);
@@ -171,18 +190,25 @@ export async function createCampaign(request: Request, env: Env): Promise<Respon
   if (body.type === "wish" && (!revealMessageEn || !revealMessageSi)) {
     throw new HttpError(400, "Both English and Sinhala wish messages are required");
   }
+  const occasion = body.type === "wish" && body.occasion === "new_year" ? "new_year" : "christmas";
+  const templateId = typeof body.templateId === "string" && /^[a-z0-9_-]{2,40}$/.test(body.templateId)
+    ? body.templateId
+    : occasion;
+  const defaultLanguage = "si";
+  const experienceContent = await snapshotExperienceContent(env, templateId);
   const id = crypto.randomUUID();
   const ts = now();
   const previewToken = generateToken();
-  const sharedToken = body.type === "wish" ? null : null; // set on publish for wishes
+  const sharedToken = null; // set on publish for wishes
   await dbRun(
     env.DB,
     `INSERT INTO campaigns (
       id, tenant_id, type, name, status, sender_name, reveal_message,
       reveal_message_en, reveal_message_si, occasion, template_id, audience,
+      default_language, experience_content_json,
       event_title, event_description, event_date, event_time, event_location,
       rsvp_enabled, shared_token, preview_token, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     tenantId,
     body.type,
@@ -191,9 +217,11 @@ export async function createCampaign(request: Request, env: Env): Promise<Respon
     revealMessage,
     body.type === "wish" ? revealMessageEn : null,
     body.type === "wish" ? revealMessageSi : null,
-    body.type === "wish" && body.occasion === "new_year" ? "new_year" : "christmas",
-    body.type === "wish" && typeof body.templateId === "string" && /^[a-z0-9_-]{2,40}$/.test(body.templateId) ? body.templateId : (body.type === "wish" && body.occasion === "new_year" ? "new_year" : "christmas"),
+    occasion,
+    templateId,
     body.type === "wish" && body.audience === "business" ? "business" : "personal",
+    defaultLanguage,
+    experienceContent,
     body.eventTitle ?? null,
     body.eventDescription ?? null,
     body.eventDate ?? null,

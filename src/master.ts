@@ -264,33 +264,50 @@ export async function listOwnerWishes(request: Request, env: Env): Promise<Respo
   })) });
 }
 
-export async function createOwnerWish(request: Request, env: Env): Promise<Response> {
-  requireMaster(request, env);
-  const body = await bodyJson<{
-    tenantSlug?: string; name?: string; senderName?: string; occasion?: string;
-    templateId?: string; audience?: string; revealMessageEn?: string; revealMessageSi?: string;
-    revealMessageTa?: string;
-  }>(request);
-  const slug = (body.tenantSlug ?? "").trim().toLowerCase();
-  const tenant = await dbFirst<{id:string;slug:string}>(env.DB,
-    "SELECT id, slug FROM tenants WHERE slug = ? AND status = 'active'", slug);
-  if (!tenant) throw new HttpError(404, "Active customer account not found");
-  const name=(body.name??"").trim(), sender=(body.senderName??"").trim();
-  const en=(body.revealMessageEn??"").trim(), si=(body.revealMessageSi??"").trim();
-  if (!name || !sender || !en || !si) throw new HttpError(400,"Wish name, sender, English and Sinhala messages are required");
-  const occasion=body.occasion === "new_year" ? "new_year" : "christmas";
-  const templateId=typeof body.templateId==="string" && /^[a-z0-9_-]{2,40}$/.test(body.templateId) ? body.templateId : occasion;
-  const id=crypto.randomUUID(), ts=now(), previewToken=generateToken();
-  await dbRun(env.DB,
-    `INSERT INTO campaigns (id,tenant_id,type,name,status,sender_name,reveal_message,reveal_message_en,reveal_message_si,
-      occasion,template_id,audience,event_title,event_description,event_date,event_time,event_location,rsvp_enabled,
-      shared_token,preview_token,created_at,updated_at)
-     VALUES (?,?,'wish',?,'draft',?,?,?,?,?,?,?,NULL,NULL,NULL,NULL,NULL,0,NULL,?,?,?)`,
-    id,tenant.id,name,sender,en,en,si,occasion,templateId,body.audience==="business"?"business":"personal",previewToken,ts,ts);
-  const campaign=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id = ?",id);
-  return json({campaign,tenantSlug:tenant.slug});
+async function snapshotCampaignExperienceContent(env: Env, templateId: string): Promise<string | null> {
+  const row = await dbFirst<{ content_json: string }>(env.DB, "SELECT content_json FROM site_content WHERE id = 1");
+  if (!row?.content_json) return null;
+  try {
+    const parsed = JSON.parse(row.content_json);
+    const templates = parsed?.templates && typeof parsed.templates === "object"
+      ? parsed.templates
+      : { christmas: { en: parsed?.en ?? {}, si: parsed?.si ?? {}, ta: {} } };
+    const selected = templates[templateId] && typeof templates[templateId] === "object" ? templates[templateId] : {};
+    return JSON.stringify({ templates: { [templateId]: {
+      en: selected.en && typeof selected.en === "object" ? selected.en : {},
+      si: selected.si && typeof selected.si === "object" ? selected.si : {},
+      ta: selected.ta && typeof selected.ta === "object" ? selected.ta : {},
+    } } });
+  } catch {
+    return null;
+  }
 }
 
+export async function createOwnerWish(request: Request, env: Env): Promise<Response> {
+  requireMaster(request, env);
+  const body = await bodyJson<any>(request);
+  const slug = String(body.tenantSlug ?? "").trim().toLowerCase();
+  const tenant = await dbFirst<{ id: string; slug: string }>(env.DB,
+    "SELECT id, slug FROM tenants WHERE slug = ? AND status = 'active'", slug);
+  if (!tenant) throw new HttpError(404, "Active customer account not found");
+  const name = String(body.name ?? "").trim(), sender = String(body.senderName ?? "").trim();
+  const en = String(body.revealMessageEn ?? "").trim(), si = String(body.revealMessageSi ?? "").trim();
+  if (!name || !sender || !en || !si) throw new HttpError(400, "Wish name, sender, English and Sinhala messages are required");
+  const occasion = body.occasion === "new_year" ? "new_year" : "christmas";
+  const templateId = typeof body.templateId === "string" && /^[a-z0-9_-]{2,40}$/.test(body.templateId) ? body.templateId : occasion;
+  const defaultLanguage = body.defaultLanguage === "en" || body.defaultLanguage === "ta" ? body.defaultLanguage : "si";
+  const campaignContent = await snapshotCampaignExperienceContent(env, templateId);
+  const id = crypto.randomUUID(), ts = now(), previewToken = generateToken();
+  await dbRun(env.DB,
+    `INSERT INTO campaigns (id,tenant_id,type,name,status,sender_name,reveal_message,reveal_message_en,reveal_message_si,
+      occasion,template_id,audience,default_language,experience_content_json,
+      event_title,event_description,event_date,event_time,event_location,rsvp_enabled,shared_token,preview_token,created_at,updated_at)
+     VALUES (?,?,'wish',?,'draft',?,?,?,?,?,?,?, ?, ?,NULL,NULL,NULL,NULL,NULL,0,NULL,?,?,?)`,
+    id, tenant.id, name, sender, en, en, si, occasion, templateId,
+    body.audience === "business" ? "business" : "personal", defaultLanguage, campaignContent, previewToken, ts, ts);
+  const campaign = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", id);
+  return json({ campaign, tenantSlug: tenant.slug });
+}
 
 export async function uploadOwnerWishImage(request: Request, env: Env, id: string): Promise<Response> {
   requireMaster(request, env);
@@ -377,34 +394,36 @@ export async function listOwnerCampaigns(request: Request, env: Env): Promise<Re
   }))});
 }
 export async function createOwnerCampaign(request: Request, env: Env): Promise<Response> {
-  requireMaster(request,env);
-  const b=await bodyJson<any>(request);
-  const slug=String(b.tenantSlug||"").trim().toLowerCase();
-  const tenant=await dbFirst<{id:string;slug:string}>(env.DB,"SELECT id,slug FROM tenants WHERE slug=? AND status='active'",slug);
-  if(!tenant) throw new HttpError(404,"Active customer account not found");
-  if(b.type!=="wish" && b.type!=="invitation") throw new HttpError(400,"Choose a wish or invitation");
-  const name=String(b.name||"").trim(), sender=String(b.senderName||"").trim();
-  const en=String(b.revealMessageEn ?? b.revealMessage ?? "").trim();
-  const si=String(b.revealMessageSi ?? b.revealMessage ?? "").trim();
-  const legacyMessage=String(b.revealMessage ?? "").trim();
-  // Wishes use the bilingual fields; the legacy revealMessage field may be present but empty.
-  // Invitations continue to require their single message field.
-  const legacy=b.type==="wish" ? (legacyMessage || en || si) : legacyMessage;
-  if(!name || !sender || !legacy) throw new HttpError(400,"Campaign name, sender and message are required");
-  if(b.type==="wish" && (!en || !si)) throw new HttpError(400,"English and Sinhala messages are required for wishes");
-  const occasion=b.occasion==="new_year"?"new_year":"christmas";
-  const templateId=typeof b.templateId==="string" && /^[a-z0-9_-]{2,40}$/.test(b.templateId) ? b.templateId : occasion;
-  const id=crypto.randomUUID(), ts=now(), previewToken=generateToken();
+  requireMaster(request, env);
+  const b = await bodyJson<any>(request);
+  const slug = String(b.tenantSlug || "").trim().toLowerCase();
+  const tenant = await dbFirst<{ id: string; slug: string }>(env.DB,
+    "SELECT id,slug FROM tenants WHERE slug=? AND status='active'", slug);
+  if (!tenant) throw new HttpError(404, "Active customer account not found");
+  if (b.type !== "wish" && b.type !== "invitation") throw new HttpError(400, "Choose a wish or invitation");
+  const name = String(b.name || "").trim(), sender = String(b.senderName || "").trim();
+  const en = String(b.revealMessageEn ?? b.revealMessage ?? "").trim();
+  const si = String(b.revealMessageSi ?? b.revealMessage ?? "").trim();
+  const legacyMessage = String(b.revealMessage ?? "").trim();
+  const legacy = b.type === "wish" ? (legacyMessage || en || si) : legacyMessage;
+  if (!name || !sender || !legacy) throw new HttpError(400, "Campaign name, sender and message are required");
+  if (b.type === "wish" && (!en || !si)) throw new HttpError(400, "English and Sinhala messages are required for wishes");
+  const occasion = b.occasion === "new_year" ? "new_year" : "christmas";
+  const templateId = typeof b.templateId === "string" && /^[a-z0-9_-]{2,40}$/.test(b.templateId) ? b.templateId : occasion;
+  const defaultLanguage = b.defaultLanguage === "en" || b.defaultLanguage === "ta" ? b.defaultLanguage : "si";
+  const campaignContent = await snapshotCampaignExperienceContent(env, templateId);
+  const id = crypto.randomUUID(), ts = now(), previewToken = generateToken();
   await dbRun(env.DB,
     `INSERT INTO campaigns (id,tenant_id,type,name,status,sender_name,reveal_message,reveal_message_en,reveal_message_si,
-      occasion,template_id,audience,event_title,event_description,event_date,event_time,event_location,rsvp_enabled,
+      occasion,template_id,audience,default_language,experience_content_json,
+      event_title,event_description,event_date,event_time,event_location,rsvp_enabled,
       shared_token,preview_token,created_at,updated_at)
-     VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id,tenant.id,b.type,name,sender,legacy,b.type==="wish"?en:null,b.type==="wish"?si:null,
-    occasion,templateId,b.audience==="business"?"business":"personal",
-    b.eventTitle||null,b.eventDescription||null,b.eventDate||null,b.eventTime||null,b.eventLocation||null,
-    b.rsvpEnabled?1:0,null,previewToken,ts,ts);
-  return json({campaign:await ownerCampaign(id,env),tenantSlug:tenant.slug});
+     VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id, tenant.id, b.type, name, sender, legacy, b.type === "wish" ? en : null, b.type === "wish" ? si : null,
+    occasion, templateId, b.audience === "personal" ? "personal" : "business", defaultLanguage, campaignContent,
+    b.eventTitle || null, b.eventDescription || null, b.eventDate || null, b.eventTime || null, b.eventLocation || null,
+    b.rsvpEnabled ? 1 : 0, null, previewToken, ts, ts);
+  return json({ campaign: await ownerCampaign(id, env), tenantSlug: tenant.slug });
 }
 export async function getOwnerCampaign(request: Request, env: Env, id: string): Promise<Response> {
   requireMaster(request,env);
@@ -422,12 +441,14 @@ export async function updateOwnerCampaign(request: Request, env: Env, id: string
     eventDescription:"event_description",eventDate:"event_date",eventTime:"event_time",eventLocation:"event_location"};
   const sets:string[]=[], values:unknown[]=[];
   for(const [key,col] of Object.entries(columns)) if(typeof b[key]==="string"){sets.push(col+" = ?");values.push((b[key] as string).trim());}
+  if(b.defaultLanguage==="en"||b.defaultLanguage==="si"||b.defaultLanguage==="ta"){sets.push("default_language=?");values.push(b.defaultLanguage);}
+  if(typeof b.experienceContent==="object" && b.experienceContent !== null && !Array.isArray(b.experienceContent)){const serialized=JSON.stringify(b.experienceContent);if(serialized.length>150000) throw new HttpError(413,"Campaign experience content is too large");sets.push("experience_content_json=?");values.push(serialized);}
   if(old.type==="wish"){
     if(b.occasion==="christmas"||b.occasion==="new_year"){sets.push("occasion=?");values.push(b.occasion);}
-    if(typeof b.templateId==="string" && /^[a-z0-9_-]{2,40}$/.test(b.templateId)){sets.push("template_id=?");values.push(b.templateId);}
     if(b.audience==="personal"||b.audience==="business"){sets.push("audience=?");values.push(b.audience);}
     if(b.presentationMode==="full"||b.presentationMode==="minimal"){sets.push("presentation_mode=?");values.push(b.presentationMode);}
   }
+  if(typeof b.templateId==="string" && /^[a-z0-9_-]{2,40}$/.test(b.templateId)){sets.push("template_id=?");values.push(b.templateId);}
   if(typeof b.rsvpEnabled==="boolean"){sets.push("rsvp_enabled=?");values.push(b.rsvpEnabled?1:0);}
   if(!sets.length) throw new HttpError(400,"No fields to update");
   sets.push("updated_at=?");values.push(now(),id);
@@ -624,20 +645,7 @@ export async function putSiteContent(request: Request, env: Env): Promise<Respon
     serialized, updatedAt,
   );
 
-  // Re-publish only wishes using this template. The public URL/token and all customer assets remain unchanged.
-  const publishedWishes = await dbAll<Campaign>(
-    env.DB,
-    "SELECT * FROM campaigns WHERE type = 'wish' AND status = 'published' AND shared_token IS NOT NULL AND COALESCE(template_id, occasion) = ?",
-    templateId,
-  );
-  let republished = 0;
-  const republishErrors: string[] = [];
-  for (const campaign of publishedWishes) {
-    try { await publishStaticWish(env, campaign); republished += 1; }
-    catch (error) {
-      console.error("Failed to refresh published wish", campaign.id, error);
-      republishErrors.push(campaign.id);
-    }
-  }
-  return json({ ok: true, templateId, templates, updatedAt, republished, republishFailures: republishErrors.length });
+  // Global template content is a starter for future campaigns only.
+  // Existing campaigns own their snapshots and are never changed by this save.
+  return json({ ok: true, templateId, templates, updatedAt, republished: 0, republishFailures: 0 });
 }
