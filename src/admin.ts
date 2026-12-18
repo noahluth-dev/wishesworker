@@ -18,7 +18,7 @@ import {
   sceneImageUrl,
   getTenantPlan,
 } from "./lib";
-import { deleteStaticWish, publishStaticWish, staticWishUrl } from "./static-publisher";
+import { deleteStaticWish, deletePublishedImage, publishStaticWish, staticWishUrl } from "./static-publisher";
 
 async function bodyJson<T = Record<string, unknown>>(request: Request): Promise<T> {
   const text = await request.text();
@@ -494,6 +494,7 @@ async function uploadCampaignSlot(request: Request, env: Env, campaignId: string
   if (oldKey) {
     await env.PRIVATE_IMAGES.delete(oldKey).catch(() => {});
     await env.IMAGES.delete(oldKey).catch(() => {});
+    if (campaign.type === "wish" && campaign.status === "published") await deletePublishedImage(env, oldKey);
   }
   const updated = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
   if (updated?.type === "wish" && updated.status === "published") await publishStaticWish(env, updated);
