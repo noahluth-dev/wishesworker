@@ -100,10 +100,10 @@ function shapeExperience(
     revealMessage: campaign.reveal_message,
     revealMessageEn: campaign.reveal_message_en ?? campaign.reveal_message,
     revealMessageSi: campaign.reveal_message_si ?? campaign.reveal_message,
-    imageUrl: imageUrl(env, request, campaign),
-    themeImageUrl: themeImageUrl(env, request, campaign),
-    giftImageUrl: giftImageUrl(env, request, campaign),
-    sceneImageUrl: sceneImageUrl(env, request, campaign),
+    imageUrl: imageUrl(env, request, campaign, token),
+    themeImageUrl: themeImageUrl(env, request, campaign, token),
+    giftImageUrl: giftImageUrl(env, request, campaign, token),
+    sceneImageUrl: sceneImageUrl(env, request, campaign, token),
     recipientName: recipient?.name ?? null,
 
     event:
@@ -322,86 +322,30 @@ export async function postRsvp(request: Request, env: Env): Promise<Response> {
   });
 }
 
-// GET /api/image/:campaignId
-export async function getImage(request: Request, env: Env, campaignId: string): Promise<Response> {
-  const campaign = await dbFirst<Campaign>(
-    env.DB,
-    "SELECT * FROM campaigns WHERE id = ?",
-    campaignId,
-  );
-  if (!campaign?.image_key) return new Response("Not found", { status: 404 });
-  const obj = await env.IMAGES.get(campaign.image_key);
+// GET /api/campaign-image/:campaignId/:slot?token=...
+// Images are served only when the caller presents a valid campaign preview token,
+// published wish shared token, or active invitation recipient token.
+export async function getCampaignImage(request: Request, env: Env, campaignId: string, slot: string): Promise<Response> {
+  const token = new URL(request.url).searchParams.get("token");
+  if (!token) return new Response("Not found", { status: 404 });
+  const lookup = await resolveToken(env, token).catch(() => null);
+  if (!lookup || lookup.campaign.id !== campaignId) return new Response("Not found", { status: 404 });
+  if (lookup.isPreview !== true && lookup.campaign.status !== "published") return new Response("Not found", { status: 404 });
+  const keys: Record<string, string | null> = {
+    scratch: lookup.campaign.image_key,
+    opening: lookup.campaign.gift_image_key,
+    magic: lookup.campaign.scene_image_key,
+    final: lookup.campaign.theme_image_key,
+  };
+  const key = keys[slot];
+  if (!key) return new Response("Not found", { status: 404 });
+  const bucket = env.PRIVATE_IMAGES;
+  const obj = await bucket.get(key);
   if (!obj) return new Response("Not found", { status: 404 });
-  return new Response(obj.body, {
-    headers: {
-      "Content-Type": obj.httpMetadata?.contentType ?? "application/octet-stream",
-      "Cache-Control": "public, max-age=31536000, immutable",
-    },
+  const headers = new Headers({
+    "Content-Type": obj.httpMetadata?.contentType ?? "application/octet-stream",
+    "Cache-Control": "private, no-store",
+    "X-Content-Type-Options": "nosniff",
   });
-}
-
-// GET /api/theme-image/:campaignId
-export async function getThemeImage(
-  request: Request,
-  env: Env,
-  campaignId: string,
-): Promise<Response> {
-  const campaign = await dbFirst<Campaign>(
-    env.DB,
-    "SELECT * FROM campaigns WHERE id = ?",
-    campaignId,
-  );
-  if (!campaign?.theme_image_key) return new Response("Not found", { status: 404 });
-  const obj = await env.IMAGES.get(campaign.theme_image_key);
-  if (!obj) return new Response("Not found", { status: 404 });
-  return new Response(obj.body, {
-    headers: {
-      "Content-Type": obj.httpMetadata?.contentType ?? "application/octet-stream",
-      "Cache-Control": "public, max-age=31536000, immutable",
-    },
-  });
-}
-
-// GET /api/gift-image/:campaignId
-export async function getGiftImage(
-  request: Request,
-  env: Env,
-  campaignId: string,
-): Promise<Response> {
-  const campaign = await dbFirst<Campaign>(
-    env.DB,
-    "SELECT * FROM campaigns WHERE id = ?",
-    campaignId,
-  );
-  if (!campaign?.gift_image_key) return new Response("Not found", { status: 404 });
-  const obj = await env.IMAGES.get(campaign.gift_image_key);
-  if (!obj) return new Response("Not found", { status: 404 });
-  return new Response(obj.body, {
-    headers: {
-      "Content-Type": obj.httpMetadata?.contentType ?? "application/octet-stream",
-      "Cache-Control": "public, max-age=31536000, immutable",
-    },
-  });
-}
-
-// GET /api/scene-image/:campaignId
-export async function getSceneImage(
-  request: Request,
-  env: Env,
-  campaignId: string,
-): Promise<Response> {
-  const campaign = await dbFirst<Campaign>(
-    env.DB,
-    "SELECT * FROM campaigns WHERE id = ?",
-    campaignId,
-  );
-  if (!campaign?.scene_image_key) return new Response("Not found", { status: 404 });
-  const obj = await env.IMAGES.get(campaign.scene_image_key);
-  if (!obj) return new Response("Not found", { status: 404 });
-  return new Response(obj.body, {
-    headers: {
-      "Content-Type": obj.httpMetadata?.contentType ?? "application/octet-stream",
-      "Cache-Control": "public, max-age=31536000, immutable",
-    },
-  });
+  return new Response(obj.body, { headers });
 }
