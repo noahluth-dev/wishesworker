@@ -1,5 +1,5 @@
 import { Env, HttpError, json, preflight } from "./lib";
-import { postExperience, postMarkOpened, postMarkScratched, postRsvp, getImage, getThemeImage, getGiftImage, getSceneImage, } from "./public";
+import { postExperience, postMarkOpened, postMarkScratched, postRsvp, getCampaignImage, } from "./public";
 import {
   postLogin,
   getMe,
@@ -79,20 +79,9 @@ export default {
         if (action === "rsvp" && method === "POST") return await postRsvp(request, env);
       }
 
-      // Image
-      if (parts[0] === "api" && parts[1] === "image" && parts[2] && method === "GET") {
-        return await getImage(request, env, parts[2]);
-      }
-
-      if (parts[0] === "api" && parts[1] === "theme-image" && parts[2] && method === "GET") {
-        return await getThemeImage(request, env, parts[2]);
-      }
-
-      if (parts[0] === "api" && parts[1] === "gift-image" && parts[2] && method === "GET") {
-        return await getGiftImage(request, env, parts[2]);
-      }
-      if (parts[0] === "api" && parts[1] === "scene-image" && parts[2] && method === "GET") {
-        return await getSceneImage(request, env, parts[2]);
+      // Token-authorized campaign image delivery.
+      if (parts[0] === "api" && parts[1] === "campaign-image" && parts[2] && parts[3] && method === "GET") {
+        return await getCampaignImage(request, env, parts[2], parts[3]);
       }
 
       // Admin
