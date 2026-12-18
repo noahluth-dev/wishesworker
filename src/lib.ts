@@ -30,6 +30,8 @@ export interface Campaign {
   template_id?: string;
   audience: "personal" | "business";
   presentation_mode?: "full" | "minimal";
+  default_language?: "en" | "si" | "ta";
+  experience_content_json?: string | null;
   name: string;
   status: "draft" | "published";
   sender_name: string;
