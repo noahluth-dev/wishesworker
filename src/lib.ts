@@ -2,7 +2,10 @@
 
 export interface Env {
   DB: D1Database;
-  IMAGES: R2Bucket;
+  IMAGES: R2Bucket; // Legacy bucket: static wish HTML and app bundle; never store new customer uploads here.
+  PRIVATE_IMAGES: R2Bucket;
+  PUBLIC_IMAGES: R2Bucket;
+  PUBLIC_IMAGES_URL: string;
   JWT_SECRET: string;
   MASTER_SECRET: string;
   R2_PUBLIC_URL?: string;
@@ -241,11 +244,15 @@ export function requireMaster(request: Request, env: Env): void {
 }
 
 // ---------- Image URL ----------
-export function imageUrl(env: Env, request: Request, campaign: Campaign): string | null {
-  if (!campaign.image_key) return null;
-  if (env.R2_PUBLIC_URL) return `${env.R2_PUBLIC_URL}/${campaign.image_key}`;
-  const origin = new URL(request.url).origin;
-  return `${origin}/api/image/${campaign.id}`;
+function privateImageUrl(request: Request, campaign: Campaign, token: string | undefined, slot: string, key: string | null): string | null {
+  if (!key || !token) return null;
+  const url = new URL(`/api/campaign-image/${campaign.id}/${slot}`, request.url);
+  url.searchParams.set("token", token);
+  return url.toString();
+}
+
+export function imageUrl(_env: Env, request: Request, campaign: Campaign, token: string = campaign.preview_token): string | null {
+  return privateImageUrl(request, campaign, token, "scratch", campaign.image_key);
 }
 
 // ---------- Time ----------
@@ -279,25 +286,16 @@ export async function dbRun(
   await db.prepare(sql).bind(...params).run();
 }
 
-export function themeImageUrl(env: Env, request: Request, campaign: Campaign): string | null {
-  if (!campaign.theme_image_key) return null;
-  if (env.R2_PUBLIC_URL) return `${env.R2_PUBLIC_URL}/${campaign.theme_image_key}`;
-  const origin = new URL(request.url).origin;
-  return `${origin}/api/theme-image/${campaign.id}`;
+export function themeImageUrl(_env: Env, request: Request, campaign: Campaign, token: string = campaign.preview_token): string | null {
+  return privateImageUrl(request, campaign, token, "final", campaign.theme_image_key);
 }
 
-export function giftImageUrl(env: Env, request: Request, campaign: Campaign): string | null {
-  if (!campaign.gift_image_key) return null;
-  if (env.R2_PUBLIC_URL) return `${env.R2_PUBLIC_URL}/${campaign.gift_image_key}`;
-  const origin = new URL(request.url).origin;
-  return `${origin}/api/gift-image/${campaign.id}`;
+export function giftImageUrl(_env: Env, request: Request, campaign: Campaign, token: string = campaign.preview_token): string | null {
+  return privateImageUrl(request, campaign, token, "opening", campaign.gift_image_key);
 }
 
-export function sceneImageUrl(env: Env, request: Request, campaign: Campaign): string | null {
-  if (!campaign.scene_image_key) return null;
-  if (env.R2_PUBLIC_URL) return `${env.R2_PUBLIC_URL}/${campaign.scene_image_key}`;
-  const origin = new URL(request.url).origin;
-  return `${origin}/api/scene-image/${campaign.id}`;
+export function sceneImageUrl(_env: Env, request: Request, campaign: Campaign, token: string = campaign.preview_token): string | null {
+  return privateImageUrl(request, campaign, token, "magic", campaign.scene_image_key);
 }
 
 // wishcraft-worker/src/lib.ts
