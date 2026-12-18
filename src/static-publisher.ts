@@ -50,7 +50,7 @@ async function publishImage(env: Env, key: string | null): Promise<string | null
       cacheControl: "public, max-age=31536000, immutable",
     },
   });
-  return `${env.PUBLIC_IMAGES_URL.replace(/\\/$/, "")}/${assetKey(key).split("/").map(encodeURIComponent).join("/")}`;
+  return `${env.PUBLIC_IMAGES_URL.replace(/\/$/, "")}/${assetKey(key).split("/").map(encodeURIComponent).join("/")}`;
 }
 
 export async function deletePublishedImage(env: Env, key: string | null): Promise<void> {
