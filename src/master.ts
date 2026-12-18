@@ -115,7 +115,10 @@ export async function deleteTenant(
   );
   for (const campaign of campaigns) {
     for (const key of [campaign.image_key, campaign.theme_image_key, campaign.gift_image_key, campaign.scene_image_key]) {
-      if (key) await env.PRIVATE_IMAGES.delete(key).catch(() => undefined);
+      if (key) {
+        await env.PRIVATE_IMAGES.delete(key).catch(() => undefined);
+        await env.IMAGES.delete(key).catch(() => undefined);
+      }
     }
     if (campaign.type === "wish") await deleteStaticWish(env, campaign.shared_token, campaign).catch(() => undefined);
   }
@@ -302,6 +305,7 @@ export async function uploadOwnerWishImage(request: Request, env: Env, id: strin
   await env.PRIVATE_IMAGES.put(key,await file.arrayBuffer(),{httpMetadata:{contentType:file.type,cacheControl:"private, no-store"}});
   if(campaign.image_key) {
     await env.PRIVATE_IMAGES.delete(campaign.image_key).catch(()=>{});
+    await env.IMAGES.delete(campaign.image_key).catch(()=>{});
     if(campaign.type==="wish" && campaign.status==="published") await deletePublishedImage(env,campaign.image_key);
   }
   await dbRun(env.DB,"UPDATE campaigns SET image_key=?, image_content_type=?, updated_at=? WHERE id=?",key,file.type,now(),id);
@@ -434,7 +438,10 @@ export async function updateOwnerCampaign(request: Request, env: Env, id: string
 export async function deleteOwnerCampaign(request: Request, env: Env, id: string): Promise<Response> {
   requireMaster(request,env);
   const c=await ownerCampaign(id,env);
-  for(const key of [c.image_key,c.theme_image_key,c.gift_image_key,c.scene_image_key]) if(key) await env.PRIVATE_IMAGES.delete(key).catch(()=>{});
+  for(const key of [c.image_key,c.theme_image_key,c.gift_image_key,c.scene_image_key]) if(key) {
+    await env.PRIVATE_IMAGES.delete(key).catch(()=>{});
+    await env.IMAGES.delete(key).catch(()=>{});
+  }
   if(c.type==="wish") await deleteStaticWish(env,c.shared_token,c).catch(()=>{});
   await dbRun(env.DB,"DELETE FROM campaigns WHERE id=?",id);
   return json({ok:true});
@@ -461,6 +468,7 @@ export async function uploadOwnerCampaignImage(request: Request, env: Env, id: s
   }
   if(oldKey) {
     await env.PRIVATE_IMAGES.delete(oldKey).catch(()=>{});
+    await env.IMAGES.delete(oldKey).catch(()=>{});
     if(c.type==="wish" && c.status==="published") await deletePublishedImage(env,oldKey);
   }
   const updated=await ownerCampaign(id,env);
