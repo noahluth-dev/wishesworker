@@ -44,7 +44,8 @@ import {
   addOwnerRecipients,
   updateOwnerRecipient,
   deleteOwnerRecipient,
-  regenerateOwnerRecipient
+  regenerateOwnerRecipient,
+  migrateCampaignImageStorage
 } from "./master";
 
 export default {
@@ -132,6 +133,7 @@ export default {
       if (parts[0] === "api" && parts[1] === "master") {
         const action = parts[2];
         if (action === "provision" && method === "POST") return await postProvision(request, env);
+        if (action === "storage-migrate" && method === "POST") return await migrateCampaignImageStorage(request, env);
         if (action === "campaigns") {
           if (parts.length === 3) {
             if (method === "GET") return await listOwnerCampaigns(request, env);
