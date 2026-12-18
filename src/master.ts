@@ -108,12 +108,17 @@ export async function deleteTenant(
   if (!tenant) throw new HttpError(404, "Tenant not found");
 
   // Delete R2 images
-  const keys = await dbAll<{ image_key: string | null }>(
+  const campaigns = await dbAll<Campaign>(
     env.DB,
-    "SELECT image_key FROM campaigns WHERE tenant_id = ? AND image_key IS NOT NULL",
+    "SELECT * FROM campaigns WHERE tenant_id = ?",
     tenant.id,
   );
-  await Promise.all(keys.map((k) => env.IMAGES.delete(k.image_key!).catch(() => { })));
+  for (const campaign of campaigns) {
+    for (const key of [campaign.image_key, campaign.theme_image_key, campaign.gift_image_key, campaign.scene_image_key]) {
+      if (key) await env.PRIVATE_IMAGES.delete(key).catch(() => undefined);
+    }
+    if (campaign.type === "wish") await deleteStaticWish(env, campaign.shared_token, campaign).catch(() => undefined);
+  }
 
   // Cascade deletes handle campaigns, recipients, activity
   await dbRun(env.DB, "DELETE FROM tenants WHERE id = ?", tenant.id);
@@ -296,8 +301,13 @@ export async function uploadOwnerWishImage(request: Request, env: Env, id: strin
   if(!["image/jpeg","image/png","image/webp"].includes(file.type)) throw new HttpError(400,"Use JPG, PNG or WebP");
   const key=`tenants/${campaign.tenant_id}/campaigns/${id}/${now()}-owner.${file.type==="image/jpeg"?"jpg":file.type.split("/")[1]}`;
   await env.PRIVATE_IMAGES.put(key,await file.arrayBuffer(),{httpMetadata:{contentType:file.type,cacheControl:"private, no-store"}});
-  if(campaign.image_key) await env.IMAGES.delete(campaign.image_key).catch(()=>{});
+  if(campaign.image_key) {
+    await env.PRIVATE_IMAGES.delete(campaign.image_key).catch(()=>{});
+    if(campaign.type==="wish" && campaign.status==="published") await deletePublishedImage(env,campaign.image_key);
+  }
   await dbRun(env.DB,"UPDATE campaigns SET image_key=?, image_content_type=?, updated_at=? WHERE id=?",key,file.type,now(),id);
+  const updated=await ownerCampaign(id,env);
+  if(updated.type==="wish" && updated.status==="published") await publishStaticWish(env,updated);
   return json({ok:true});
 }
 
