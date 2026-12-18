@@ -55,9 +55,13 @@ async function publishImage(env: Env, key: string | null): Promise<string | null
   return `${env.PUBLIC_IMAGES_URL.replace(/\\/$/, "")}/${assetKey(key).split("/").map(encodeURIComponent).join("/")}`;
 }
 
+export async function deletePublishedImage(env: Env, key: string | null): Promise<void> {
+  if (key) await env.PUBLIC_IMAGES.delete(assetKey(key)).catch(() => undefined);
+}
+
 export async function deletePublishedCampaignImages(env: Env, campaign: Campaign): Promise<void> {
   const keys = [campaign.image_key, campaign.gift_image_key, campaign.scene_image_key, campaign.theme_image_key].filter((key): key is string => !!key);
-  await Promise.all(keys.map((key) => env.PUBLIC_IMAGES.delete(assetKey(key)).catch(() => undefined)));
+  await Promise.all(keys.map((key) => deletePublishedImage(env, key)));
 }
 
 function safeJson(value: unknown): string {
