@@ -18,6 +18,9 @@ interface StaticExperienceData {
   themeImageUrl: string | null;
   giftImageUrl: string | null;
   sceneImageUrl: string | null;
+  openingVideoUrl: string | null;
+  magicVideoUrl: string | null;
+  finalVideoUrl: string | null;
   recipientName: null;
   event: null;
   rsvpEnabled: false;
@@ -41,6 +44,14 @@ export function staticWishUrl(env: Env, token: string): string | null {
 
 function assetKey(key: string): string { return `published/${key}`; }
 
+async function publishVideo(env: Env, key: string | null): Promise<string | null> {
+  if(!key) return null;
+  const source=await env.PRIVATE_IMAGES.get(key);
+  if(!source) throw new Error(`Private campaign video is missing: ${key}`);
+  await env.IMAGES.put(assetKey(key),source.body,{httpMetadata:{contentType:"video/mp4",cacheControl:"public, max-age=31536000, immutable"}});
+  return `${publicBase(env)}/${assetKey(key).split("/").map(encodeURIComponent).join("/")}`;
+}
+
 async function publishImage(env: Env, key: string | null): Promise<string | null> {
   if (!key) return null;
   if (!env.PUBLIC_IMAGES_URL) throw new Error("PUBLIC_IMAGES_URL must be configured for published images.");
@@ -60,7 +71,7 @@ export async function deletePublishedImage(env: Env, key: string | null): Promis
 }
 
 export async function deletePublishedCampaignImages(env: Env, campaign: Campaign): Promise<void> {
-  const keys = [campaign.image_key, campaign.gift_image_key, campaign.scene_image_key, campaign.theme_image_key].filter((key): key is string => !!key);
+  const keys = [campaign.image_key, campaign.gift_image_key, campaign.scene_image_key, campaign.theme_image_key, campaign.opening_video_key, campaign.magic_video_key, campaign.final_video_key].filter((key): key is string => !!key);
   await Promise.all(keys.map((key) => deletePublishedImage(env, key)));
 }
 
@@ -126,6 +137,9 @@ export async function publishStaticWish(env: Env, campaign: Campaign): Promise<s
     themeImageUrl: await publishImage(env, campaign.theme_image_key),
     giftImageUrl: await publishImage(env, campaign.gift_image_key),
     sceneImageUrl: await publishImage(env, campaign.scene_image_key),
+    openingVideoUrl: await publishVideo(env,campaign.opening_video_key),
+    magicVideoUrl: await publishVideo(env,campaign.magic_video_key),
+    finalVideoUrl: await publishVideo(env,campaign.final_video_key),
     recipientName: null,
     event: null,
     rsvpEnabled: false,
