@@ -302,7 +302,7 @@ export async function createOwnerWish(request: Request, env: Env): Promise<Respo
     `INSERT INTO campaigns (id,tenant_id,type,name,status,sender_name,reveal_message,reveal_message_en,reveal_message_si,
       occasion,template_id,audience,default_language,experience_content_json,
       event_title,event_description,event_date,event_time,event_location,rsvp_enabled,shared_token,preview_token,created_at,updated_at)
-     VALUES (?,?,'wish',?,'draft',?,?,?,?,?,?,?, ?, ?,NULL,NULL,NULL,NULL,NULL,0,NULL,?,?,?,?)`,
+     VALUES (?,?,'wish',?,'draft',?,?,?,?,?,?,?, ?, ?,NULL,NULL,NULL,NULL,NULL,0,NULL,?,?,?)`,
     id, tenant.id, name, sender, en, en, si, occasion, templateId,
     body.audience === "business" ? "business" : "personal", defaultLanguage, campaignContent, previewToken, ts, ts);
   const campaign = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", id);
