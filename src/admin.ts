@@ -469,7 +469,7 @@ async function uploadCampaignSlot(request: Request, env: Env, campaignId: string
   let stored = false;
   try {
     await env.PRIVATE_IMAGES.put(key, await file.arrayBuffer(), {
-      httpMetadata: { contentType: file.type, cacheControl: "public, max-age=31536000, immutable" },
+      httpMetadata: { contentType: file.type, cacheControl: "private, no-store" },
     });
     stored = true;
     const keyColumn = columns.key as string;
