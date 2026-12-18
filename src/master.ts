@@ -114,7 +114,7 @@ export async function deleteTenant(
     tenant.id,
   );
   for (const campaign of campaigns) {
-    for (const key of [campaign.image_key, campaign.theme_image_key, campaign.gift_image_key, campaign.scene_image_key]) {
+    for (const key of [campaign.image_key, campaign.theme_image_key, campaign.gift_image_key, campaign.scene_image_key, campaign.opening_video_key, campaign.magic_video_key, campaign.final_video_key]) {
       if (key) {
         await env.PRIVATE_IMAGES.delete(key).catch(() => undefined);
         await env.IMAGES.delete(key).catch(() => undefined);
