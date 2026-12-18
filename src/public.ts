@@ -340,7 +340,7 @@ export async function getCampaignImage(request: Request, env: Env, campaignId: s
   const key = keys[slot];
   if (!key) return new Response("Not found", { status: 404 });
   const bucket = env.PRIVATE_IMAGES;
-  const obj = await bucket.get(key);
+  const obj = (await bucket.get(key)) ?? await env.IMAGES.get(key);
   if (!obj) return new Response("Not found", { status: 404 });
   const headers = new Headers({
     "Content-Type": obj.httpMetadata?.contentType ?? "application/octet-stream",
