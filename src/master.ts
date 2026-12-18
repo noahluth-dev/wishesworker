@@ -462,13 +462,14 @@ export async function uploadOwnerCampaignImage(request: Request, env: Env, id: s
     await env.PRIVATE_IMAGES.put(key,await file.arrayBuffer(),{httpMetadata:{contentType:file.type,cacheControl:"private, no-store"}});
     await dbRun(env.DB,`UPDATE campaigns SET ${cfg.key}=?, ${cfg.contentType}=?, updated_at=? WHERE id=?`,key,file.type,now(),id);
   }catch(e){
-    await env.IMAGES.delete(key).catch(()=>{});
+    await env.PRIVATE_IMAGES.delete(key).catch(()=>{});
     await dbRun(env.DB,"UPDATE campaign_image_uploads SET upload_count=MAX(0,upload_count-1) WHERE campaign_id=? AND slot=?",id,slot).catch(()=>{});
     throw e;
   }
   if(oldKey) {
     await env.PRIVATE_IMAGES.delete(oldKey).catch(()=>{});
     await env.IMAGES.delete(oldKey).catch(()=>{});
+    if(c.type==="wish" && c.status==="published") await deletePublishedImage(env,oldKey);
     if(c.type==="wish" && c.status==="published") await deletePublishedImage(env,oldKey);
   }
   const updated=await ownerCampaign(id,env);
