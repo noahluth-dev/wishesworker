@@ -4,7 +4,6 @@ export interface Env {
   DB: D1Database;
   IMAGES: R2Bucket; // Legacy bucket: static wish HTML and app bundle; never store new customer uploads here.
   PRIVATE_IMAGES: R2Bucket;
-  PUBLIC_IMAGES: R2Bucket;
   PUBLIC_IMAGES_URL: string;
   JWT_SECRET: string;
   MASTER_SECRET: string;
