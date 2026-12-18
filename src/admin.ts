@@ -321,18 +321,18 @@ export async function deleteCampaign(
   );
   if (!existing) throw new HttpError(404, "Campaign not found");
   if (existing.image_key) {
-    await env.IMAGES.delete(existing.image_key).catch(() => { });
+    await env.PRIVATE_IMAGES.delete(existing.image_key).catch(() => { });
   }
   if (existing.theme_image_key) {
-    await env.IMAGES.delete(existing.theme_image_key).catch(() => { });
+    await env.PRIVATE_IMAGES.delete(existing.theme_image_key).catch(() => { });
   }
   if (existing.gift_image_key) {                                     // NEW
-    await env.IMAGES.delete(existing.gift_image_key).catch(() => { }); // NEW
+    await env.PRIVATE_IMAGES.delete(existing.gift_image_key).catch(() => { }); // NEW
   }                                                                  // NEW
   if (existing.scene_image_key) {                                    // NEW
-    await env.IMAGES.delete(existing.scene_image_key).catch(() => { }); // NEW
+    await env.PRIVATE_IMAGES.delete(existing.scene_image_key).catch(() => { }); // NEW
   }
-  if (existing.type === "wish") await deleteStaticWish(env, existing.shared_token).catch(() => { });
+  if (existing.type === "wish") await deleteStaticWish(env, existing.shared_token, existing).catch(() => { });
   await dbRun(env.DB, "DELETE FROM campaigns WHERE id = ? AND tenant_id = ?", campaignId, tenantId);
   return json({ ok: true });
 }
@@ -410,7 +410,7 @@ export async function unpublishCampaign(
     campaignId,
     tenantId,
   );
-  if (campaign.type === "wish") await deleteStaticWish(env, campaign.shared_token);
+  if (campaign.type === "wish") await deleteStaticWish(env, campaign.shared_token, campaign);
   return json({ ok: true });
 }
 
@@ -468,7 +468,7 @@ async function uploadCampaignSlot(request: Request, env: Env, campaignId: string
   const key = `tenants/${tenantId}/campaigns/${campaignId}/${columns.prefix}${ts}.${ext}`;
   let stored = false;
   try {
-    await env.IMAGES.put(key, await file.arrayBuffer(), {
+    await env.PRIVATE_IMAGES.put(key, await file.arrayBuffer(), {
       httpMetadata: { contentType: file.type, cacheControl: "public, max-age=31536000, immutable" },
     });
     stored = true;
@@ -479,7 +479,7 @@ async function uploadCampaignSlot(request: Request, env: Env, campaignId: string
       key, file.type, ts, campaignId, tenantId,
     );
   } catch (error) {
-    if (stored) await env.IMAGES.delete(key).catch(() => {});
+    if (stored) await env.PRIVATE_IMAGES.delete(key).catch(() => {});
     await dbRun(env.DB,
       "UPDATE campaign_image_uploads SET upload_count = MAX(0, upload_count - 1) WHERE campaign_id = ? AND slot = ?",
       campaignId, slot,
@@ -487,7 +487,7 @@ async function uploadCampaignSlot(request: Request, env: Env, campaignId: string
     throw error;
   }
 
-  if (oldKey) await env.IMAGES.delete(oldKey).catch(() => {});
+  if (oldKey) await env.PRIVATE_IMAGES.delete(oldKey).catch(() => {});
   const updated = await dbFirst<Campaign>(env.DB, "SELECT * FROM campaigns WHERE id = ?", campaignId);
   if (updated?.type === "wish" && updated.status === "published") await publishStaticWish(env, updated);
   const usage = await imageUploadUsage(env, campaignId);
