@@ -411,7 +411,7 @@ export async function createOwnerCampaign(request: Request, env: Env): Promise<R
   const occasion = b.occasion === "new_year" ? "new_year" : "christmas";
   const templateId = typeof b.templateId === "string" && /^[a-z0-9_-]{2,40}$/.test(b.templateId) ? b.templateId : occasion;
   const defaultLanguage = b.defaultLanguage === "en" || b.defaultLanguage === "ta" ? b.defaultLanguage : "si";
-  const campaignContent = b.type === "wish" ? await snapshotCampaignExperienceContent(env, templateId) : null;
+  const campaignContent = await snapshotCampaignExperienceContent(env, templateId);
   const id = crypto.randomUUID(), ts = now(), previewToken = generateToken();
   await dbRun(env.DB,
     `INSERT INTO campaigns (id,tenant_id,type,name,status,sender_name,reveal_message,reveal_message_en,reveal_message_si,
@@ -445,10 +445,10 @@ export async function updateOwnerCampaign(request: Request, env: Env, id: string
   if(typeof b.experienceContent==="object" && b.experienceContent !== null && !Array.isArray(b.experienceContent)){const serialized=JSON.stringify(b.experienceContent);if(serialized.length>150000) throw new HttpError(413,"Campaign experience content is too large");sets.push("experience_content_json=?");values.push(serialized);}
   if(old.type==="wish"){
     if(b.occasion==="christmas"||b.occasion==="new_year"){sets.push("occasion=?");values.push(b.occasion);}
-    if(typeof b.templateId==="string" && /^[a-z0-9_-]{2,40}$/.test(b.templateId)){sets.push("template_id=?");values.push(b.templateId);}
     if(b.audience==="personal"||b.audience==="business"){sets.push("audience=?");values.push(b.audience);}
     if(b.presentationMode==="full"||b.presentationMode==="minimal"){sets.push("presentation_mode=?");values.push(b.presentationMode);}
   }
+  if(typeof b.templateId==="string" && /^[a-z0-9_-]{2,40}$/.test(b.templateId)){sets.push("template_id=?");values.push(b.templateId);}
   if(typeof b.rsvpEnabled==="boolean"){sets.push("rsvp_enabled=?");values.push(b.rsvpEnabled?1:0);}
   if(!sets.length) throw new HttpError(400,"No fields to update");
   sets.push("updated_at=?");values.push(now(),id);
