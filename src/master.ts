@@ -280,6 +280,17 @@ export async function createOwnerWish(request: Request, env: Env): Promise<Respo
   if (!name || !sender || !en || !si) throw new HttpError(400,"Wish name, sender, English and Sinhala messages are required");
   const occasion=body.occasion === "new_year" ? "new_year" : "christmas";
   const templateId=typeof body.templateId==="string" && /^[a-z0-9_-]{2,40}$/.test(body.templateId) ? body.templateId : occasion;
+  const templateContentRow = await dbFirst<{content_json:string}>(env.DB,"SELECT content_json FROM site_content WHERE id=1");
+  let campaignContent: string | null = null;
+  if (templateContentRow?.content_json) {
+    try {
+      const parsed = JSON.parse(templateContentRow.content_json);
+      const templates = parsed?.templates ?? { christmas: { en: parsed.en ?? {}, si: parsed.si ?? {}, ta: {} } };
+      const selected = templates[templateId] ?? {};
+      campaignContent = JSON.stringify({ templates: { [templateId]: { en: selected.en ?? {}, si: selected.si ?? {}, ta: selected.ta ?? {} } } });
+    } catch { campaignContent = null; }
+  }
+  const defaultLanguage = ["en","si","ta"].includes(b.defaultLanguage) ? b.defaultLanguage : "si";
   const id=crypto.randomUUID(), ts=now(), previewToken=generateToken();
   await dbRun(env.DB,
     `INSERT INTO campaigns (id,tenant_id,type,name,status,sender_name,reveal_message,reveal_message_en,reveal_message_si,
