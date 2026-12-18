@@ -18,3 +18,15 @@ APP_BUNDLE_URL = "https://pub-ff7e264ea50346d78a75a106860f9001.r2.dev/wishcraft-
 # Secrets (set via `wrangler secret put`, NOT here):
 #   JWT_SECRET      long random string (openssl rand -base64 48)
 #   MASTER_SECRET   long random string (your provisioning password)
+
+# New storage separation. Create both buckets before deploying this branch.
+[[r2_buckets]]
+binding = "PRIVATE_IMAGES"
+bucket_name = "wishcraft-private-images"
+
+[[r2_buckets]]
+binding = "PUBLIC_IMAGES"
+bucket_name = "wishcraft-public-images"
+
+[vars]
+PUBLIC_IMAGES_URL = "https://assets.veyqora.site"
