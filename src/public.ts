@@ -107,6 +107,9 @@ function shapeExperience(
     themeImageUrl: themeImageUrl(env, request, campaign, token),
     giftImageUrl: giftImageUrl(env, request, campaign, token),
     sceneImageUrl: sceneImageUrl(env, request, campaign, token),
+    openingVideoUrl: campaign.opening_video_key ? new URL(`/api/campaign-video/${campaign.id}/opening?token=${encodeURIComponent(token)}`, request.url).toString() : null,
+    magicVideoUrl: campaign.magic_video_key ? new URL(`/api/campaign-video/${campaign.id}/magic?token=${encodeURIComponent(token)}`, request.url).toString() : null,
+    finalVideoUrl: campaign.final_video_key ? new URL(`/api/campaign-video/${campaign.id}/final?token=${encodeURIComponent(token)}`, request.url).toString() : null,
     recipientName: recipient?.name ?? null,
 
     event:
@@ -322,6 +325,19 @@ export async function postRsvp(request: Request, env: Env): Promise<Response> {
     ok: true,
     rsvpState: { submitted: true, status, guestCount: guests, message: msg || null },
   });
+}
+
+// Token-authorized background video delivery.
+export async function getCampaignVideo(request: Request, env: Env, campaignId: string, slot: string): Promise<Response> {
+  const token=new URL(request.url).searchParams.get("token");
+  if(!token || !["opening","magic","final"].includes(slot)) return new Response("Not found",{status:404});
+  const lookup=await resolveToken(env,token).catch(()=>null);
+  if(!lookup || lookup.campaign.id!==campaignId || (lookup.isPreview!==true && lookup.campaign.status!=="published")) return new Response("Not found",{status:404});
+  const key=slot==="opening"?lookup.campaign.opening_video_key:slot==="magic"?lookup.campaign.magic_video_key:lookup.campaign.final_video_key;
+  if(!key) return new Response("Not found",{status:404});
+  const obj=(await env.PRIVATE_IMAGES.get(key)) ?? await env.IMAGES.get(key);
+  if(!obj) return new Response("Not found",{status:404});
+  return new Response(obj.body,{headers:{"Content-Type":"video/mp4","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
 }
 
 // GET /api/campaign-image/:campaignId/:slot?token=...
