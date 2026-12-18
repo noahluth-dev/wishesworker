@@ -410,11 +410,11 @@ export async function createOwnerCampaign(request: Request, env: Env): Promise<R
     `INSERT INTO campaigns (id,tenant_id,type,name,status,sender_name,reveal_message,reveal_message_en,reveal_message_si,
       occasion,template_id,audience,event_title,event_description,event_date,event_time,event_location,rsvp_enabled,
       shared_token,preview_token,created_at,updated_at)
-     VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,tenant.id,b.type,name,sender,legacy,b.type==="wish"?en:null,b.type==="wish"?si:null,
     occasion,templateId,b.audience==="business"?"business":"personal",
     b.eventTitle||null,b.eventDescription||null,b.eventDate||null,b.eventTime||null,b.eventLocation||null,
-    b.rsvpEnabled?1:0,null,previewToken,ts,ts);
+    b.rsvpEnabled?1:0,null,previewToken,defaultLanguage,campaignContent,ts,ts);
   return json({campaign:await ownerCampaign(id,env),tenantSlug:tenant.slug});
 }
 export async function getOwnerCampaign(request: Request, env: Env, id: string): Promise<Response> {
