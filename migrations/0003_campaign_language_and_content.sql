@@ -10,16 +10,16 @@ SET experience_content_json = (
   SELECT CASE
     WHEN json_valid(sc.content_json) AND json_type(sc.content_json, '$.templates') = 'object' THEN
       json_object('templates', json_object(
-        COALESCE(c.template_id, c.occasion, 'christmas'),
+        COALESCE(campaigns.template_id, campaigns.occasion, 'christmas'),
         json_object(
-          'en', COALESCE(json_extract(sc.content_json, '$.templates.' || COALESCE(c.template_id, c.occasion, 'christmas') || '.en'), json('{}')),
-          'si', COALESCE(json_extract(sc.content_json, '$.templates.' || COALESCE(c.template_id, c.occasion, 'christmas') || '.si'), json('{}')),
-          'ta', COALESCE(json_extract(sc.content_json, '$.templates.' || COALESCE(c.template_id, c.occasion, 'christmas') || '.ta'), json('{}'))
+          'en', COALESCE(json_extract(sc.content_json, '$.templates.' || COALESCE(campaigns.template_id, campaigns.occasion, 'christmas') || '.en'), json('{}')),
+          'si', COALESCE(json_extract(sc.content_json, '$.templates.' || COALESCE(campaigns.template_id, campaigns.occasion, 'christmas') || '.si'), json('{}')),
+          'ta', COALESCE(json_extract(sc.content_json, '$.templates.' || COALESCE(campaigns.template_id, campaigns.occasion, 'christmas') || '.ta'), json('{}'))
         )
       ))
     WHEN json_valid(sc.content_json) THEN
       json_object('templates', json_object(
-        COALESCE(c.template_id, c.occasion, 'christmas'),
+        COALESCE(campaigns.template_id, campaigns.occasion, 'christmas'),
         json_object(
           'en', COALESCE(json_extract(sc.content_json, '$.en'), json('{}')),
           'si', COALESCE(json_extract(sc.content_json, '$.si'), json('{}')),
