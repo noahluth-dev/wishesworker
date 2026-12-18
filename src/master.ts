@@ -645,20 +645,7 @@ export async function putSiteContent(request: Request, env: Env): Promise<Respon
     serialized, updatedAt,
   );
 
-  // Re-publish only wishes using this template. The public URL/token and all customer assets remain unchanged.
-  const publishedWishes = await dbAll<Campaign>(
-    env.DB,
-    "SELECT * FROM campaigns WHERE type = 'wish' AND status = 'published' AND shared_token IS NOT NULL AND COALESCE(template_id, occasion) = ?",
-    templateId,
-  );
-  let republished = 0;
-  const republishErrors: string[] = [];
-  for (const campaign of publishedWishes) {
-    try { await publishStaticWish(env, campaign); republished += 1; }
-    catch (error) {
-      console.error("Failed to refresh published wish", campaign.id, error);
-      republishErrors.push(campaign.id);
-    }
-  }
-  return json({ ok: true, templateId, templates, updatedAt, republished, republishFailures: republishErrors.length });
+  // Global template content is a starter for future campaigns only.
+  // Existing campaigns own their snapshots and are never changed by this save.
+  return json({ ok: true, templateId, templates, updatedAt, republished: 0, republishFailures: 0 });
 }
