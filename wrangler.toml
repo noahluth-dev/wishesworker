@@ -13,7 +13,7 @@ bucket_name = "wishcraft-images"
 
 [vars]
 R2_PUBLIC_URL = "https://pub-ff7e264ea50346d78a75a106860f9001.r2.dev"
-APP_BUNDLE_URL = "https://pub-ff7e264ea50346d78a75a106860f9001.r2.dev/wishcraft-app"
+APP_BUNDLE_URL = "https://assets.veyqora.site/wishcraft-app"
 PUBLIC_IMAGES_URL = "https://assets.veyqora.site"
 
 # Secrets (set via `wrangler secret put`, NOT here):
@@ -25,6 +25,3 @@ PUBLIC_IMAGES_URL = "https://assets.veyqora.site"
 binding = "PRIVATE_IMAGES"
 bucket_name = "wishcraft-private-images"
 
-[[r2_buckets]]
-binding = "PUBLIC_IMAGES"
-bucket_name = "wishcraft-public-images"
