@@ -95,6 +95,7 @@ function shapeExperience(
     type: campaign.type,
     occasion: campaign.occasion ?? "christmas",
     audience: campaign.audience ?? "personal",
+    presentationMode: campaign.type === "wish" && campaign.presentation_mode === "minimal" ? "minimal" : "full",
     isPreview,
     senderName: campaign.sender_name,
     revealMessage: campaign.reveal_message,
