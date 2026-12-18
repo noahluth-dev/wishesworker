@@ -46,6 +46,9 @@ export interface Campaign {
   gift_image_content_type: string | null;
   scene_image_key: string | null;
   scene_image_content_type: string | null;
+  opening_video_key: string | null;
+  magic_video_key: string | null;
+  final_video_key: string | null;
   event_title: string | null;
   event_description: string | null;
   event_date: string | null;
