@@ -20,7 +20,7 @@ PUBLIC_IMAGES_URL = "https://assets.veyqora.site"
 #   JWT_SECRET      long random string (openssl rand -base64 48)
 #   MASTER_SECRET   long random string (your provisioning password)
 
-# New storage separation. Create both buckets before deploying this branch.
+# Create this private bucket before deploying: wishcraft-private-images.
 [[r2_buckets]]
 binding = "PRIVATE_IMAGES"
 bucket_name = "wishcraft-private-images"
