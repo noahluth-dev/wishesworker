@@ -1,5 +1,5 @@
 import { Env, HttpError, json, preflight } from "./lib";
-import { postExperience, postMarkOpened, postMarkScratched, postRsvp, getCampaignImage, } from "./public";
+import { postExperience, postMarkOpened, postMarkScratched, postRsvp, getCampaignImage, getCampaignVideo, } from "./public";
 import {
   postLogin,
   getMe,
@@ -40,6 +40,7 @@ import {
   updateOwnerCampaign,
   deleteOwnerCampaign,
   uploadOwnerCampaignImage,
+  uploadOwnerCampaignVideo,
   listOwnerRecipients,
   addOwnerRecipients,
   updateOwnerRecipient,
@@ -79,6 +80,8 @@ export default {
           return await postMarkScratched(request, env);
         if (action === "rsvp" && method === "POST") return await postRsvp(request, env);
       }
+
+      if (parts[0] === "api" && parts[1] === "campaign-video" && parts[2] && parts[3] && method === "GET") return await getCampaignVideo(request, env, parts[2], parts[3]);
 
       // Token-authorized campaign image delivery.
       if (parts[0] === "api" && parts[1] === "campaign-image" && parts[2] && parts[3] && method === "GET") {
@@ -150,6 +153,9 @@ export default {
             if (sub === "opening-image" && method === "POST") return await uploadOwnerCampaignImage(request, env, id, "opening");
             if (sub === "magic-image" && method === "POST") return await uploadOwnerCampaignImage(request, env, id, "magic");
             if (sub === "final-image" && method === "POST") return await uploadOwnerCampaignImage(request, env, id, "final");
+            if (sub === "opening-video" && method === "POST") return await uploadOwnerCampaignVideo(request, env, id, "opening");
+            if (sub === "magic-video" && method === "POST") return await uploadOwnerCampaignVideo(request, env, id, "magic");
+            if (sub === "final-video" && method === "POST") return await uploadOwnerCampaignVideo(request, env, id, "final");
             if (sub === "recipients") {
               if (method === "GET") return await listOwnerRecipients(request, env, id);
               if (method === "POST") return await addOwnerRecipients(request, env, id);
