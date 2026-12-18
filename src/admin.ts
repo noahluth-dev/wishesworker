@@ -360,6 +360,9 @@ export async function deleteCampaign(
     await env.PRIVATE_IMAGES.delete(existing.gift_image_key).catch(() => { });
     await env.IMAGES.delete(existing.gift_image_key).catch(() => { }); // legacy cleanup
   }                                                                  // NEW
+  for (const key of [existing.opening_video_key, existing.magic_video_key, existing.final_video_key]) {
+    if (key) { await env.PRIVATE_IMAGES.delete(key).catch(() => {}); await env.IMAGES.delete(key).catch(() => {}); }
+  }
   if (existing.scene_image_key) {                                    // NEW
     await env.PRIVATE_IMAGES.delete(existing.scene_image_key).catch(() => { });
     await env.IMAGES.delete(existing.scene_image_key).catch(() => { }); // legacy cleanup
