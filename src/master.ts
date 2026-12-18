@@ -189,8 +189,8 @@ export async function updateTenantPlan(
  */
 export async function migrateCampaignImageStorage(request: Request, env: Env): Promise<Response> {
   requireMaster(request, env);
-  if (!env.PRIVATE_IMAGES || !env.PUBLIC_IMAGES || !env.PUBLIC_IMAGES_URL) {
-    throw new HttpError(503, "Configure PRIVATE_IMAGES, PUBLIC_IMAGES and PUBLIC_IMAGES_URL before migration.");
+  if (!env.PRIVATE_IMAGES || !env.PUBLIC_IMAGES_URL) {
+    throw new HttpError(503, "Configure PRIVATE_IMAGES and PUBLIC_IMAGES_URL before migration.");
   }
   const campaigns = await dbAll<Campaign>(env.DB, "SELECT * FROM campaigns ORDER BY created_at ASC");
   let copied = 0;
