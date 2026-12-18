@@ -426,6 +426,7 @@ export async function updateOwnerCampaign(request: Request, env: Env, id: string
     if(b.occasion==="christmas"||b.occasion==="new_year"){sets.push("occasion=?");values.push(b.occasion);}
     if(typeof b.templateId==="string" && /^[a-z0-9_-]{2,40}$/.test(b.templateId)){sets.push("template_id=?");values.push(b.templateId);}
     if(b.audience==="personal"||b.audience==="business"){sets.push("audience=?");values.push(b.audience);}
+    if(b.presentationMode==="full"||b.presentationMode==="minimal"){sets.push("presentation_mode=?");values.push(b.presentationMode);}
   }
   if(typeof b.rsvpEnabled==="boolean"){sets.push("rsvp_enabled=?");values.push(b.rsvpEnabled?1:0);}
   if(!sets.length) throw new HttpError(400,"No fields to update");
