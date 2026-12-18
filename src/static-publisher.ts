@@ -27,20 +27,39 @@ interface StaticExperienceData {
 }
 
 function publicBase(env: Env): string {
-  const base = env.R2_PUBLIC_URL?.trim().replace(/\/$/, "");
-  if (!base) {
-    throw new Error("R2_PUBLIC_URL must be configured with the public R2 custom-domain URL before publishing wishes.");
-  }
+  const base = env.PUBLIC_IMAGES_URL?.trim().replace(/\/$/, "");
+  if (!base) throw new Error("PUBLIC_IMAGES_URL must be configured with the R2 custom-domain URL before publishing wishes.");
   return base;
 }
 
 export function staticWishUrl(env: Env, token: string): string | null {
-  const base = env.R2_PUBLIC_URL?.trim().replace(/\/$/, "");
+  const base = env.PUBLIC_IMAGES_URL?.trim().replace(/\/$/, "");
   return base ? `${base}/w/${encodeURIComponent(token)}/index.html` : null;
 }
 
-function assetUrl(env: Env, key: string | null): string | null {
-  return key ? `${publicBase(env)}/${key.split("/").map(encodeURIComponent).join("/")}` : null;
+function assetKey(key: string): string { return `published/${key}`; }
+
+async function publishImage(env: Env, key: string | null): Promise<string | null> {
+  if (!key) return null;
+  if (!env.PUBLIC_IMAGES_URL) throw new Error("PUBLIC_IMAGES_URL must be configured for published images.");
+  const source = await env.PRIVATE_IMAGES.get(key);
+  if (!source) throw new Error(`Private campaign image is missing: ${key}`);
+  await env.IMAGES.put(assetKey(key), source.body, {
+    httpMetadata: {
+      contentType: source.httpMetadata?.contentType ?? "application/octet-stream",
+      cacheControl: "public, max-age=31536000, immutable",
+    },
+  });
+  return `${env.PUBLIC_IMAGES_URL.replace(/\/$/, "")}/${assetKey(key).split("/").map(encodeURIComponent).join("/")}`;
+}
+
+export async function deletePublishedImage(env: Env, key: string | null): Promise<void> {
+  if (key) await env.IMAGES.delete(assetKey(key)).catch(() => undefined);
+}
+
+export async function deletePublishedCampaignImages(env: Env, campaign: Campaign): Promise<void> {
+  const keys = [campaign.image_key, campaign.gift_image_key, campaign.scene_image_key, campaign.theme_image_key].filter((key): key is string => !!key);
+  await Promise.all(keys.map((key) => deletePublishedImage(env, key)));
 }
 
 function safeJson(value: unknown): string {
@@ -103,10 +122,10 @@ export async function publishStaticWish(env: Env, campaign: Campaign): Promise<s
     revealMessage: campaign.reveal_message,
     revealMessageEn: campaign.reveal_message_en ?? campaign.reveal_message,
     revealMessageSi: campaign.reveal_message_si ?? campaign.reveal_message,
-    imageUrl: assetUrl(env, campaign.image_key),
-    themeImageUrl: assetUrl(env, campaign.theme_image_key),
-    giftImageUrl: assetUrl(env, campaign.gift_image_key),
-    sceneImageUrl: assetUrl(env, campaign.scene_image_key),
+    imageUrl: await publishImage(env, campaign.image_key),
+    themeImageUrl: await publishImage(env, campaign.theme_image_key),
+    giftImageUrl: await publishImage(env, campaign.gift_image_key),
+    sceneImageUrl: await publishImage(env, campaign.scene_image_key),
     recipientName: null,
     event: null,
     rsvpEnabled: false,
@@ -128,7 +147,7 @@ export async function publishStaticWish(env: Env, campaign: Campaign): Promise<s
   return url;
 }
 
-export async function deleteStaticWish(env: Env, token: string | null): Promise<void> {
-  if (!token) return;
-  await env.IMAGES.delete(`w/${token}/index.html`);
+export async function deleteStaticWish(env: Env, token: string | null, campaign?: Campaign): Promise<void> {
+  if (token) await env.IMAGES.delete(`w/${token}/index.html`);
+  if (campaign) await deletePublishedCampaignImages(env, campaign);
 }

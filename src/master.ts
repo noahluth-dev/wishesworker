@@ -18,7 +18,7 @@ import {
   giftImageUrl,
   sceneImageUrl,
 } from "./lib";
-import { deleteStaticWish, publishStaticWish, staticWishUrl } from "./static-publisher";
+import { deleteStaticWish, deletePublishedImage, publishStaticWish, staticWishUrl } from "./static-publisher";
 
 async function bodyJson<T = Record<string, unknown>>(request: Request): Promise<T> {
   const text = await request.text();
@@ -108,12 +108,20 @@ export async function deleteTenant(
   if (!tenant) throw new HttpError(404, "Tenant not found");
 
   // Delete R2 images
-  const keys = await dbAll<{ image_key: string | null }>(
+  const campaigns = await dbAll<Campaign>(
     env.DB,
-    "SELECT image_key FROM campaigns WHERE tenant_id = ? AND image_key IS NOT NULL",
+    "SELECT * FROM campaigns WHERE tenant_id = ?",
     tenant.id,
   );
-  await Promise.all(keys.map((k) => env.IMAGES.delete(k.image_key!).catch(() => { })));
+  for (const campaign of campaigns) {
+    for (const key of [campaign.image_key, campaign.theme_image_key, campaign.gift_image_key, campaign.scene_image_key]) {
+      if (key) {
+        await env.PRIVATE_IMAGES.delete(key).catch(() => undefined);
+        await env.IMAGES.delete(key).catch(() => undefined);
+      }
+    }
+    if (campaign.type === "wish") await deleteStaticWish(env, campaign.shared_token, campaign).catch(() => undefined);
+  }
 
   // Cascade deletes handle campaigns, recipients, activity
   await dbRun(env.DB, "DELETE FROM tenants WHERE id = ?", tenant.id);
@@ -176,6 +184,71 @@ export async function updateTenantPlan(
   return json({ ok: true, plan: planId });
 }
 
+/**
+ * One-time, restartable migration from the legacy publicly-readable bucket.
+ * Copies every campaign image to PRIVATE_IMAGES first. Published wishes are then
+ * republished to PUBLIC_IMAGES (the static HTML key/share URL remains in IMAGES).
+ * Legacy tenant image objects are deleted only after all required copies succeed.
+ */
+export async function migrateCampaignImageStorage(request: Request, env: Env): Promise<Response> {
+  requireMaster(request, env);
+  if (!env.PRIVATE_IMAGES || !env.PUBLIC_IMAGES_URL) {
+    throw new HttpError(503, "Configure PRIVATE_IMAGES and PUBLIC_IMAGES_URL before migration.");
+  }
+  const campaigns = await dbAll<Campaign>(env.DB, "SELECT * FROM campaigns ORDER BY created_at ASC");
+  let copied = 0;
+  let removed = 0;
+  let republished = 0;
+  const failures: Array<{ campaignId: string; reason: string }> = [];
+
+  for (const campaign of campaigns) {
+    const keys = [campaign.image_key, campaign.gift_image_key, campaign.scene_image_key, campaign.theme_image_key]
+      .filter((key): key is string => typeof key === "string" && key.startsWith("tenants/"));
+    try {
+      for (const key of keys) {
+        const existingPrivate = await env.PRIVATE_IMAGES.head(key);
+        if (!existingPrivate) {
+          const legacy = await env.IMAGES.get(key);
+          if (!legacy) throw new Error(`Legacy image is missing: ${key}`);
+          await env.PRIVATE_IMAGES.put(key, legacy.body, {
+            httpMetadata: legacy.httpMetadata,
+            customMetadata: legacy.customMetadata,
+          });
+          copied += 1;
+        }
+      }
+
+      // Keep the existing public wish HTML key and share URL, but rewrite its
+      // embedded image URLs to the new public-image bucket.
+      if (campaign.type === "wish" && campaign.status === "published" && campaign.shared_token) {
+        await publishStaticWish(env, campaign);
+        republished += 1;
+      }
+
+      // Only delete legacy originals after the private copy and (when needed)
+      // public published-image copy + static HTML rewrite have succeeded.
+      for (const key of keys) {
+        await env.IMAGES.delete(key);
+        removed += 1;
+      }
+    } catch (error) {
+      failures.push({
+        campaignId: campaign.id,
+        reason: error instanceof Error ? error.message : "Unknown migration error",
+      });
+    }
+  }
+
+  return json({
+    ok: failures.length === 0,
+    campaignsProcessed: campaigns.length,
+    privateImagesCopied: copied,
+    legacyImagesRemoved: removed,
+    publishedWishesRefreshed: republished,
+    failures,
+  }, failures.length ? 207 : 200);
+}
+
 /* Owner-operated wish management. All operations are scoped by a validated tenant slug
    and protected by the existing master secret. */
 export async function listOwnerWishes(request: Request, env: Env): Promise<Response> {
@@ -187,8 +260,7 @@ export async function listOwnerWishes(request: Request, env: Env): Promise<Respo
      WHERE c.type = 'wish' ORDER BY c.created_at DESC LIMIT 250`);
   return json({ wishes: wishes.map((w) => ({
     ...w,
-    publicUrl: w.status === "published" && w.shared_token && env.R2_PUBLIC_URL
-      ? `${env.R2_PUBLIC_URL.replace(/\/$/, "")}/w/${encodeURIComponent(w.shared_token)}/index.html` : null
+    publicUrl: w.status === "published" && w.shared_token ? staticWishUrl(env, w.shared_token) : null
   })) });
 }
 
@@ -230,9 +302,15 @@ export async function uploadOwnerWishImage(request: Request, env: Env, id: strin
   if(file.size>5*1024*1024) throw new HttpError(413,"Image must be 5 MB or smaller");
   if(!["image/jpeg","image/png","image/webp"].includes(file.type)) throw new HttpError(400,"Use JPG, PNG or WebP");
   const key=`tenants/${campaign.tenant_id}/campaigns/${id}/${now()}-owner.${file.type==="image/jpeg"?"jpg":file.type.split("/")[1]}`;
-  await env.IMAGES.put(key,await file.arrayBuffer(),{httpMetadata:{contentType:file.type,cacheControl:"public, max-age=31536000, immutable"}});
-  if(campaign.image_key) await env.IMAGES.delete(campaign.image_key).catch(()=>{});
+  await env.PRIVATE_IMAGES.put(key,await file.arrayBuffer(),{httpMetadata:{contentType:file.type,cacheControl:"private, no-store"}});
+  if(campaign.image_key) {
+    await env.PRIVATE_IMAGES.delete(campaign.image_key).catch(()=>{});
+    await env.IMAGES.delete(campaign.image_key).catch(()=>{});
+    if(campaign.type==="wish" && campaign.status==="published") await deletePublishedImage(env,campaign.image_key);
+  }
   await dbRun(env.DB,"UPDATE campaigns SET image_key=?, image_content_type=?, updated_at=? WHERE id=?",key,file.type,now(),id);
+  const updated=await ownerCampaign(id,env);
+  if(updated.type==="wish" && updated.status==="published") await publishStaticWish(env,updated);
   return json({ok:true});
 }
 
@@ -259,7 +337,7 @@ export async function unpublishOwnerWish(request: Request, env: Env, id: string)
   const campaign=await dbFirst<Campaign>(env.DB,"SELECT * FROM campaigns WHERE id = ?",id);
   if(!campaign) throw new HttpError(404,"Campaign not found");
   await dbRun(env.DB,"UPDATE campaigns SET status='draft', updated_at=? WHERE id=?",now(),id);
-  if(campaign.type==="wish") await deleteStaticWish(env,campaign.shared_token);
+  if(campaign.type==="wish") await deleteStaticWish(env,campaign.shared_token,campaign);
   return json({ok:true});
 }
 
@@ -360,8 +438,11 @@ export async function updateOwnerCampaign(request: Request, env: Env, id: string
 export async function deleteOwnerCampaign(request: Request, env: Env, id: string): Promise<Response> {
   requireMaster(request,env);
   const c=await ownerCampaign(id,env);
-  for(const key of [c.image_key,c.theme_image_key,c.gift_image_key,c.scene_image_key]) if(key) await env.IMAGES.delete(key).catch(()=>{});
-  if(c.type==="wish") await deleteStaticWish(env,c.shared_token).catch(()=>{});
+  for(const key of [c.image_key,c.theme_image_key,c.gift_image_key,c.scene_image_key]) if(key) {
+    await env.PRIVATE_IMAGES.delete(key).catch(()=>{});
+    await env.IMAGES.delete(key).catch(()=>{});
+  }
+  if(c.type==="wish") await deleteStaticWish(env,c.shared_token,c).catch(()=>{});
   await dbRun(env.DB,"DELETE FROM campaigns WHERE id=?",id);
   return json({ok:true});
 }
@@ -378,14 +459,19 @@ export async function uploadOwnerCampaignImage(request: Request, env: Env, id: s
   const cfg=OWNER_IMAGE_SLOTS[slot], oldKey=c[cfg.key] as string|null, ext=file.type==="image/jpeg"?"jpg":file.type.split("/")[1];
   const key=`tenants/${c.tenant_id}/campaigns/${id}/${cfg.prefix}owner-${now()}.${ext}`;
   try{
-    await env.IMAGES.put(key,await file.arrayBuffer(),{httpMetadata:{contentType:file.type,cacheControl:"public, max-age=31536000, immutable"}});
+    await env.PRIVATE_IMAGES.put(key,await file.arrayBuffer(),{httpMetadata:{contentType:file.type,cacheControl:"private, no-store"}});
     await dbRun(env.DB,`UPDATE campaigns SET ${cfg.key}=?, ${cfg.contentType}=?, updated_at=? WHERE id=?`,key,file.type,now(),id);
   }catch(e){
-    await env.IMAGES.delete(key).catch(()=>{});
+    await env.PRIVATE_IMAGES.delete(key).catch(()=>{});
     await dbRun(env.DB,"UPDATE campaign_image_uploads SET upload_count=MAX(0,upload_count-1) WHERE campaign_id=? AND slot=?",id,slot).catch(()=>{});
     throw e;
   }
-  if(oldKey) await env.IMAGES.delete(oldKey).catch(()=>{});
+  if(oldKey) {
+    await env.PRIVATE_IMAGES.delete(oldKey).catch(()=>{});
+    await env.IMAGES.delete(oldKey).catch(()=>{});
+    if(c.type==="wish" && c.status==="published") await deletePublishedImage(env,oldKey);
+    if(c.type==="wish" && c.status==="published") await deletePublishedImage(env,oldKey);
+  }
   const updated=await ownerCampaign(id,env);
   if(updated.type==="wish" && updated.status==="published") await publishStaticWish(env,updated);
   return getOwnerCampaign(request,env,id);
