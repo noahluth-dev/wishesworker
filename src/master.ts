@@ -361,6 +361,7 @@ export async function unpublishOwnerWish(request: Request, env: Env, id: string)
 /* Owner campaign operations mirror the customer portal, but are authorized by
    the master secret and always resolve the tenant from the selected campaign. */
 const OWNER_IMAGE_LIMIT = 3;
+const OWNER_VIDEO_MAX_BYTES = 10 * 1024 * 1024;
 const OWNER_IMAGE_SLOTS = {
   scratch: { key: "image_key", contentType: "image_content_type", prefix: "" },
   opening: { key: "gift_image_key", contentType: "gift_image_content_type", prefix: "gift-" },
@@ -430,7 +431,10 @@ export async function getOwnerCampaign(request: Request, env: Env, id: string): 
   const c=await ownerCampaign(id,env);
   const usage=await ownerImageUsage(env,id);
   return json({campaign:c,imageUrl:imageUrl(env,request,c),themeImageUrl:themeImageUrl(env,request,c),
-    giftImageUrl:giftImageUrl(env,request,c),sceneImageUrl:sceneImageUrl(env,request,c),imageUploadUsage:usage,
+    giftImageUrl:giftImageUrl(env,request,c),sceneImageUrl:sceneImageUrl(env,request,c),
+    openingVideoUrl:c.opening_video_key ? new URL(`/api/campaign-video/${c.id}/opening?token=${encodeURIComponent(c.preview_token)}`, request.url).toString() : null,
+    magicVideoUrl:c.magic_video_key ? new URL(`/api/campaign-video/${c.id}/magic?token=${encodeURIComponent(c.preview_token)}`, request.url).toString() : null,
+    finalVideoUrl:c.final_video_key ? new URL(`/api/campaign-video/${c.id}/final?token=${encodeURIComponent(c.preview_token)}`, request.url).toString() : null,imageUploadUsage:usage,
     publicUrl:c.type==="wish" && c.status==="published" && c.shared_token && env.R2_PUBLIC_URL && env.APP_BUNDLE_URL ? staticWishUrl(env,c.shared_token) : null});
 }
 export async function updateOwnerCampaign(request: Request, env: Env, id: string): Promise<Response> {
@@ -460,7 +464,7 @@ export async function updateOwnerCampaign(request: Request, env: Env, id: string
 export async function deleteOwnerCampaign(request: Request, env: Env, id: string): Promise<Response> {
   requireMaster(request,env);
   const c=await ownerCampaign(id,env);
-  for(const key of [c.image_key,c.theme_image_key,c.gift_image_key,c.scene_image_key]) if(key) {
+  for(const key of [c.image_key,c.theme_image_key,c.gift_image_key,c.scene_image_key,c.opening_video_key,c.magic_video_key,c.final_video_key]) if(key) {
     await env.PRIVATE_IMAGES.delete(key).catch(()=>{});
     await env.IMAGES.delete(key).catch(()=>{});
   }
@@ -496,6 +500,23 @@ export async function uploadOwnerCampaignImage(request: Request, env: Env, id: s
   }
   const updated=await ownerCampaign(id,env);
   if(updated.type==="wish" && updated.status==="published") await publishStaticWish(env,updated);
+  return getOwnerCampaign(request,env,id);
+}
+export async function uploadOwnerCampaignVideo(request: Request, env: Env, id: string, slot: "opening" | "magic" | "final"): Promise<Response> {
+  requireMaster(request,env);
+  const c=await ownerCampaign(id,env), form=await request.formData(), raw=form.get("video");
+  if(!raw || typeof raw==="string") throw new HttpError(400,"Choose an MP4 video");
+  const file=raw as File;
+  if(file.size>OWNER_VIDEO_MAX_BYTES) throw new HttpError(413,"Video must be 10 MB or smaller");
+  if(file.type!=="video/mp4" || !file.name.toLowerCase().endsWith(".mp4")) throw new HttpError(400,"Only MP4 (H.264) videos are supported");
+  const columns={opening:"opening_video_key",magic:"magic_video_key",final:"final_video_key"} as const;
+  const col=columns[slot], oldKey=c[col], key=`tenants/${c.tenant_id}/campaigns/${id}/${slot}-background-${now()}.mp4`;
+  await env.PRIVATE_IMAGES.put(key,await file.arrayBuffer(),{httpMetadata:{contentType:"video/mp4",cacheControl:"private, no-store"}});
+  try { await dbRun(env.DB,`UPDATE campaigns SET ${col}=?, updated_at=? WHERE id=?`,key,now(),id); }
+  catch(error){ await env.PRIVATE_IMAGES.delete(key).catch(()=>{}); throw error; }
+  if(oldKey){ await env.PRIVATE_IMAGES.delete(oldKey).catch(()=>{}); await env.IMAGES.delete(oldKey).catch(()=>{}); if(c.type==="wish"&&c.status==="published") await deletePublishedImage(env,oldKey); }
+  const updated=await ownerCampaign(id,env);
+  if(updated.type==="wish"&&updated.status==="published") await publishStaticWish(env,updated);
   return getOwnerCampaign(request,env,id);
 }
 export async function listOwnerRecipients(request: Request, env: Env, id: string): Promise<Response> {
