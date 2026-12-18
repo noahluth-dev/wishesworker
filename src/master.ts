@@ -176,6 +176,71 @@ export async function updateTenantPlan(
   return json({ ok: true, plan: planId });
 }
 
+/**
+ * One-time, restartable migration from the legacy publicly-readable bucket.
+ * Copies every campaign image to PRIVATE_IMAGES first. Published wishes are then
+ * republished to PUBLIC_IMAGES (the static HTML key/share URL remains in IMAGES).
+ * Legacy tenant image objects are deleted only after all required copies succeed.
+ */
+export async function migrateCampaignImageStorage(request: Request, env: Env): Promise<Response> {
+  requireMaster(request, env);
+  if (!env.PRIVATE_IMAGES || !env.PUBLIC_IMAGES || !env.PUBLIC_IMAGES_URL) {
+    throw new HttpError(503, "Configure PRIVATE_IMAGES, PUBLIC_IMAGES and PUBLIC_IMAGES_URL before migration.");
+  }
+  const campaigns = await dbAll<Campaign>(env.DB, "SELECT * FROM campaigns ORDER BY created_at ASC");
+  let copied = 0;
+  let removed = 0;
+  let republished = 0;
+  const failures: Array<{ campaignId: string; reason: string }> = [];
+
+  for (const campaign of campaigns) {
+    const keys = [campaign.image_key, campaign.gift_image_key, campaign.scene_image_key, campaign.theme_image_key]
+      .filter((key): key is string => typeof key === "string" && key.startsWith("tenants/"));
+    try {
+      for (const key of keys) {
+        const existingPrivate = await env.PRIVATE_IMAGES.head(key);
+        if (!existingPrivate) {
+          const legacy = await env.IMAGES.get(key);
+          if (!legacy) throw new Error(`Legacy image is missing: ${key}`);
+          await env.PRIVATE_IMAGES.put(key, legacy.body, {
+            httpMetadata: legacy.httpMetadata,
+            customMetadata: legacy.customMetadata,
+          });
+          copied += 1;
+        }
+      }
+
+      // Keep the existing public wish HTML key and share URL, but rewrite its
+      // embedded image URLs to the new public-image bucket.
+      if (campaign.type === "wish" && campaign.status === "published" && campaign.shared_token) {
+        await publishStaticWish(env, campaign);
+        republished += 1;
+      }
+
+      // Only delete legacy originals after the private copy and (when needed)
+      // public published-image copy + static HTML rewrite have succeeded.
+      for (const key of keys) {
+        await env.IMAGES.delete(key);
+        removed += 1;
+      }
+    } catch (error) {
+      failures.push({
+        campaignId: campaign.id,
+        reason: error instanceof Error ? error.message : "Unknown migration error",
+      });
+    }
+  }
+
+  return json({
+    ok: failures.length === 0,
+    campaignsProcessed: campaigns.length,
+    privateImagesCopied: copied,
+    legacyImagesRemoved: removed,
+    publishedWishesRefreshed: republished,
+    failures,
+  }, failures.length ? 207 : 200);
+}
+
 /* Owner-operated wish management. All operations are scoped by a validated tenant slug
    and protected by the existing master secret. */
 export async function listOwnerWishes(request: Request, env: Env): Promise<Response> {
