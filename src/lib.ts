@@ -29,6 +29,7 @@ export interface Campaign {
   occasion: "christmas" | "new_year";
   template_id?: string;
   audience: "personal" | "business";
+  presentation_mode?: "full" | "minimal";
   name: string;
   status: "draft" | "published";
   sender_name: string;
